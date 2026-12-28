@@ -51,9 +51,17 @@
             <Setter Property="BorderBrush" Value="#38BDF8" />
             <Setter Property="Foreground" Value="White" />
         </Style>
+
+        <Style x:Key="ToggleCheckStyle" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#CBD5E1" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,12,0" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
     </Window.Resources>
 
-    <Grid Margin="36,28,36,24">
+    <Grid Margin="36,24,36,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -63,7 +71,7 @@
         </Grid.RowDefinitions>
 
         <!-- Cabeçalho -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,16">
+        <DockPanel Grid.Row="0" Margin="0,0,0,14">
             <StackPanel Orientation="Vertical" DockPanel.Dock="Left">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="PC QUICK RESUME" FontSize="26" FontWeight="Bold" Foreground="#F8FAFC" />
@@ -72,6 +80,11 @@
                     </Border>
                     <Border Margin="8,0,0,0" Padding="8,3" CornerRadius="6" Background="#1E293B" VerticalAlignment="Center">
                         <TextBlock x:Name="PrivilegeBadgeText" Text="Padrão" FontSize="12" Foreground="#FBBF24" FontWeight="SemiBold" />
+                    </Border>
+                    <Button x:Name="ElevateButton" Content="Elevar p/ Admin" Style="{StaticResource ActionButtonStyle}"
+                            Padding="10,3" FontSize="11" Margin="8,0,0,0" Visibility="Collapsed" Click="OnElevateClick" />
+                    <Border Margin="8,0,0,0" Padding="8,3" CornerRadius="6" Background="#1E293B" VerticalAlignment="Center">
+                        <TextBlock x:Name="ControllerBadgeText" Text="Sem controle" FontSize="12" Foreground="#94A3B8" FontWeight="SemiBold" />
                     </Border>
                 </StackPanel>
                 <TextBlock x:Name="ActiveGameText" Text="Nenhum jogo em execução detectado" FontSize="14" Foreground="#94A3B8" Margin="0,4,0,0" />
@@ -94,37 +107,50 @@
         </StackPanel>
 
         <!-- Grade 3 Slots -->
-        <UniformGrid x:Name="SlotsGrid" Grid.Row="2" Columns="3" Margin="0,0,0,20" />
+        <UniformGrid x:Name="SlotsGrid" Grid.Row="2" Columns="3" Margin="0,0,0,18" />
 
         <!-- Biblioteca multi-lojas -->
         <Grid Grid.Row="3">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <DockPanel Grid.Row="0" Margin="0,0,0,10">
+            <DockPanel Grid.Row="0" Margin="0,0,0,8">
                 <StackPanel x:Name="StoreTabsPanel" Orientation="Horizontal" DockPanel.Dock="Left" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right" VerticalAlignment="Center">
-                    <TextBlock Text="[LB/RB] Trocar loja   " FontSize="12" Foreground="#64748B" VerticalAlignment="Center" />
-                    <TextBox x:Name="SearchBox" Width="220" Padding="8,5" FontSize="13"
+                    <TextBlock Text="[LB/RB] Loja   " FontSize="12" Foreground="#64748B" VerticalAlignment="Center" />
+                    <TextBox x:Name="SearchBox" Width="210" Padding="8,5" FontSize="13"
                              Background="#161B22" Foreground="#F1F5F9" BorderBrush="#30363D"
                              BorderThickness="1" TextChanged="OnSearchTextChanged"
                              ToolTip="Filtrar jogos instalados" />
-                    <Button Content="Atualizar lista" Style="{StaticResource ActionButtonStyle}" Padding="10,5" Click="OnRescanLibraryClick" />
+                    <Button Content="Atualizar" Style="{StaticResource ActionButtonStyle}" Padding="10,5" Click="OnRescanLibraryClick" />
                 </StackPanel>
             </DockPanel>
 
-            <ScrollViewer x:Name="LibraryScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <DockPanel Grid.Row="1" Margin="0,0,0,10">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <CheckBox x:Name="HideUtilitiesCheck" Content="Ocultar VR/Tools" Style="{StaticResource ToggleCheckStyle}"
+                              Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
+                    <CheckBox x:Name="SwapButtonsCheck" Content="Inverter A/B (layout Nintendo Switch)" Style="{StaticResource ToggleCheckStyle}"
+                              Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
+                    <Button Content="+ Pasta de jogos" Style="{StaticResource ActionButtonStyle}" Padding="10,4" FontSize="12" Click="OnAddFolderClick" />
+                </StackPanel>
+            </DockPanel>
+
+            <ScrollViewer x:Name="LibraryScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <WrapPanel x:Name="LibraryWrapPanel" Orientation="Horizontal" />
             </ScrollViewer>
         </Grid>
 
         <!-- Barra de status inferior -->
-        <Border Grid.Row="4" Margin="0,12,0,0" Padding="12,8" CornerRadius="8" Background="#161B22" BorderBrush="#30363D" BorderThickness="1">
+        <Border Grid.Row="4" Margin="0,10,0,0" Padding="12,8" CornerRadius="8" Background="#161B22" BorderBrush="#30363D" BorderThickness="1">
             <DockPanel>
                 <TextBlock x:Name="StatusText" Text="Pronto." FontSize="13" Foreground="#E2E8F0" DockPanel.Dock="Left" />
-                <TextBlock Text="Combo controle: Select + R3 (ou LB + RB + Select)   •   Teclado: Ctrl + Alt + Q"
+                <TextBlock Text="Switch/DS4/Xbox: L1 + R1 + Baixo  (ou Select + R3 / Home)   •   Teclado: Ctrl + Alt + Q"
                            FontSize="12" Foreground="#64748B" HorizontalAlignment="Right" DockPanel.Dock="Right" />
             </DockPanel>
         </Border>

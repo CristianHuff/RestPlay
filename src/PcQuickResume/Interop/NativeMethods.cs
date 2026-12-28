@@ -78,6 +78,7 @@ namespace PcQuickResume.Interop
             RightThumb = 0x0080,
             LeftShoulder = 0x0100,
             RightShoulder = 0x0200,
+            Guide = 0x0400,
             A = 0x1000,
             B = 0x2000,
             X = 0x4000,
@@ -275,9 +276,59 @@ namespace PcQuickResume.Interop
             [MarshalAs(UnmanagedType.Bool)] bool forceCritical,
             [MarshalAs(UnmanagedType.Bool)] bool disableWakeEvent);
 
+        // WinMM Joystick / DirectInput
+        public const uint JOY_RETURNALL = 0x000000FF;
+        public const uint JOYCAPS_HASPOV = 0x0010;
+        public const uint JOY_POVCENTERED = 0xFFFF;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct JOYINFOEX
+        {
+            public uint dwSize;
+            public uint dwFlags;
+            public uint dwXpos;
+            public uint dwYpos;
+            public uint dwZpos;
+            public uint dwRpos;
+            public uint dwUpos;
+            public uint dwVpos;
+            public uint dwButtons;
+            public uint dwButtonNumber;
+            public uint dwPOV;
+            public uint dwReserved1;
+            public uint dwReserved2;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct JOYCAPSW
+        {
+            public ushort wMid;
+            public ushort wPid;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string szPname;
+            public uint wXmin, wXmax, wYmin, wYmax, wZmin, wZmax;
+            public uint wNumButtons, wPeriodMin, wPeriodMax;
+            public uint wRmin, wRmax, wUmin, wUmax, wVmin, wVmax;
+            public uint wCaps, wMaxAxes, wNumAxes, wMaxButtons;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string szRegKey;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szOEMVxD;
+        }
+
         // xinput
         [DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")]
         public static extern uint XInputGetState(uint dwUserIndex, out XInputState pState);
+
+        // winmm
+        [DllImport("winmm.dll")]
+        public static extern uint joyGetNumDevs();
+
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+        public static extern uint joyGetDevCapsW(UIntPtr uJoyID, out JOYCAPSW pjc, uint cbjc);
+
+        [DllImport("winmm.dll")]
+        public static extern uint joyGetPosEx(uint uJoyID, ref JOYINFOEX pji);
 
         // Helper methods
         public static string GetWindowTitle(IntPtr hWnd)

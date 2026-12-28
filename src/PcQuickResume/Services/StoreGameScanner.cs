@@ -3,16 +3,33 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Win32;
+using PcQuickResume.Interop;
 using PcQuickResume.Models;
 
 namespace PcQuickResume.Services
 {
     public sealed class StoreGameScanner
     {
+        private static readonly HashSet<string> KnownSteamUtilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "SteamVR",
+            "fpsVR",
+            "OVR Advanced Settings",
+            "PlayStation®VR2 App",
+            "Steam 360 Video Player",
+            "Lossless Scaling",
+            "DSX",
+            "Wallpaper Engine",
+            "Desktop+",
+            "Virtual Desktop Streamer",
+            "Driver4VR"
+        };
+
         public static string GetShortcutsDirectory()
         {
             return Path.Combine(AppSettings.GetDefaultDataDirectory(), "Shortcuts");
@@ -21,16 +38,19 @@ namespace PcQuickResume.Services
         public List<InstalledGame> ScanAll(AppSettings settings)
         {
             var results = new List<InstalledGame>();
+            string? steamPath = ResolveSteamPath();
 
             TryRun(() => results.AddRange(settings.PinnedGames.Select(CloneAsPinned)));
             TryRun(() => results.AddRange(ScanShortcutsFolder()));
-            TryRun(() => results.AddRange(ScanSteam()));
+            TryRun(() => results.AddRange(ScanSteam(steamPath)));
             TryRun(() => results.AddRange(ScanEpic()));
             TryRun(() => results.AddRange(ScanGog()));
             TryRun(() => results.AddRange(ScanXboxGamePass()));
             TryRun(() => results.AddRange(ScanUbisoft()));
             TryRun(() => results.AddRange(ScanEaApp()));
             TryRun(() => results.AddRange(ScanBattleNet()));
+            TryRun(() => results.AddRange(ScanAmazonGames()));
+            TryRun(() => results.AddRange(ScanCustomFolders(settings.CustomGameFolders)));
 
             // Deduplica mantendo prioridade para itens fixados.
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -40,7 +60,7 @@ namespace PcQuickResume.Services
                 if (string.IsNullOrWhiteSpace(game.Name))
                     continue;
 
-                string key = $"{game.Store}:{game.Name.Trim()}";
+                string key = $"{game.Store}:{GameArtworkResolver.NormalizeTitle(game.Name)}";
                 string launchKey = !string.IsNullOrWhiteSpace(game.LaunchTarget)
                     ? game.LaunchTarget.Trim()
                     : key;
@@ -50,6 +70,9 @@ namespace PcQuickResume.Services
                     deduped.Add(game);
                 }
             }
+
+            // Sincroniza capas com Ludoteca -> cache local da loja -> ícone .exe
+            GameArtworkResolver.PopulateArtwork(deduped, settings, steamPath);
 
             return deduped
                 .OrderByDescending(g => g.IsPinned)
@@ -93,6 +116,7 @@ namespace PcQuickResume.Services
         private static InstalledGame CloneAsPinned(InstalledGame g) => new InstalledGame
         {
             Id = g.Id,
+            ProductId = g.ProductId,
             Name = g.Name,
             Store = string.IsNullOrWhiteSpace(g.Store) ? "Fixado" : g.Store,
             LaunchTarget = g.LaunchTarget,
@@ -100,8 +124,22 @@ namespace PcQuickResume.Services
             WorkingDirectory = g.WorkingDirectory,
             InstallLocation = g.InstallLocation,
             ExecutablePath = g.ExecutablePath,
+            CoverImagePath = g.CoverImagePath,
+            IconImagePath = g.IconImagePath,
+            ArtworkSource = g.ArtworkSource,
+            IsUtility = g.IsUtility,
             IsPinned = true
         };
+
+        private static string? ResolveSteamPath()
+        {
+            string? path =
+                Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null) as string ??
+                Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string ??
+                (Directory.Exists(@"C:\Program Files (x86)\Steam") ? @"C:\Program Files (x86)\Steam" : null);
+
+            return !string.IsNullOrWhiteSpace(path) && Directory.Exists(path) ? path : null;
+        }
 
         private static IEnumerable<InstalledGame> ScanShortcutsFolder()
         {
@@ -129,14 +167,9 @@ namespace PcQuickResume.Services
             return list;
         }
 
-        private static IEnumerable<InstalledGame> ScanSteam()
+        private static IEnumerable<InstalledGame> ScanSteam(string? steamPath)
         {
             var list = new List<InstalledGame>();
-            string? steamPath =
-                Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null) as string ??
-                Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string ??
-                (Directory.Exists(@"C:\Program Files (x86)\Steam") ? @"C:\Program Files (x86)\Steam" : null);
-
             if (string.IsNullOrWhiteSpace(steamPath) || !Directory.Exists(steamPath))
                 return list;
 
@@ -212,10 +245,12 @@ namespace PcQuickResume.Services
             return new InstalledGame
             {
                 Id = $"steam:{appId}",
+                ProductId = appId,
                 Name = name,
                 Store = "Steam",
                 LaunchTarget = $"steam://rungameid/{appId}",
-                InstallLocation = fullInstall
+                InstallLocation = fullInstall,
+                IsUtility = KnownSteamUtilities.Contains(name.Trim())
             };
         }
 
@@ -303,6 +338,7 @@ namespace PcQuickResume.Services
             return new InstalledGame
             {
                 Id = $"epic:{appName}",
+                ProductId = appName,
                 Name = displayName,
                 Store = "Epic",
                 LaunchTarget = launchTarget,
@@ -322,36 +358,119 @@ namespace PcQuickResume.Services
         private static IEnumerable<InstalledGame> ScanGog()
         {
             var list = new List<InstalledGame>();
-            using var rootKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\GOG.com\Games");
-            if (rootKey == null)
-                return list;
-
-            foreach (string subName in rootKey.GetSubKeyNames())
+            using (var rootKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\GOG.com\Games"))
             {
-                using var gameKey = rootKey.OpenSubKey(subName);
-                if (gameKey == null)
-                    continue;
-
-                string name = gameKey.GetValue("gameName") as string ?? string.Empty;
-                string exe = gameKey.GetValue("exe") as string ?? string.Empty;
-                string path = gameKey.GetValue("path") as string ?? string.Empty;
-                string workingDir = gameKey.GetValue("workingDir") as string ?? path;
-                string launchParam = gameKey.GetValue("launchParam") as string ?? string.Empty;
-
-                if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
-                    continue;
-
-                list.Add(new InstalledGame
+                if (rootKey != null)
                 {
-                    Id = $"gog:{subName}",
-                    Name = name,
-                    Store = "GOG",
-                    LaunchTarget = exe,
-                    Arguments = launchParam,
-                    WorkingDirectory = workingDir,
-                    InstallLocation = path,
-                    ExecutablePath = exe
-                });
+                    foreach (string subName in rootKey.GetSubKeyNames())
+                    {
+                        using var gameKey = rootKey.OpenSubKey(subName);
+                        if (gameKey == null)
+                            continue;
+
+                        string name = gameKey.GetValue("gameName") as string ?? string.Empty;
+                        string exe = gameKey.GetValue("exe") as string ?? string.Empty;
+                        string path = gameKey.GetValue("path") as string ?? string.Empty;
+                        string workingDir = gameKey.GetValue("workingDir") as string ?? path;
+                        string launchParam = gameKey.GetValue("launchParam") as string ?? string.Empty;
+
+                        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                            continue;
+
+                        list.Add(new InstalledGame
+                        {
+                            Id = $"gog:{subName}",
+                            ProductId = subName,
+                            Name = name,
+                            Store = "GOG",
+                            LaunchTarget = exe,
+                            Arguments = launchParam,
+                            WorkingDirectory = workingDir,
+                            InstallLocation = path,
+                            ExecutablePath = exe
+                        });
+                    }
+                }
+            }
+
+            // Fallback: varre goggame-*.info em pastas GOG Games / GOG Galaxy
+            foreach (var drive in DriveInfo.GetDrives())
+            {
+                if (drive.DriveType != DriveType.Fixed || !drive.IsReady)
+                    continue;
+
+                string[] gogRoots =
+                {
+                    Path.Combine(drive.RootDirectory.FullName, "GOG Games"),
+                    Path.Combine(drive.RootDirectory.FullName, "GOG Galaxy")
+                };
+
+                foreach (string gogRoot in gogRoots)
+                {
+                    if (!Directory.Exists(gogRoot))
+                        continue;
+
+                    foreach (string gameDir in Directory.EnumerateDirectories(gogRoot))
+                    {
+                        foreach (string infoPath in Directory.EnumerateFiles(gameDir, "goggame-*.info", SearchOption.TopDirectoryOnly))
+                        {
+                            try
+                            {
+                                using var doc = JsonDocument.Parse(File.ReadAllText(infoPath));
+                                var root = doc.RootElement;
+                                string name = GetJsonString(root, "name");
+                                string gameId = GetJsonString(root, "gameId");
+                                if (string.IsNullOrWhiteSpace(name))
+                                    continue;
+
+                                string exe = string.Empty;
+                                string args = string.Empty;
+                                if (root.TryGetProperty("playTasks", out var tasks) && tasks.ValueKind == JsonValueKind.Array)
+                                {
+                                    foreach (var task in tasks.EnumerateArray())
+                                    {
+                                        bool isPrimary = task.TryGetProperty("isPrimary", out var p) && p.ValueKind == JsonValueKind.True;
+                                        string relPath = GetJsonString(task, "path");
+                                        if (!string.IsNullOrWhiteSpace(relPath))
+                                        {
+                                            string candidate = Path.Combine(gameDir, relPath.Replace('/', '\\'));
+                                            if (File.Exists(candidate) && (isPrimary || string.IsNullOrWhiteSpace(exe)))
+                                            {
+                                                exe = candidate;
+                                                args = GetJsonString(task, "arguments");
+                                                if (isPrimary)
+                                                    break;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (string.IsNullOrWhiteSpace(exe))
+                                    exe = FindLikelyGameExecutable(gameDir);
+
+                                if (string.IsNullOrWhiteSpace(exe))
+                                    continue;
+
+                                list.Add(new InstalledGame
+                                {
+                                    Id = $"gog:{gameId}",
+                                    ProductId = gameId,
+                                    Name = name,
+                                    Store = "GOG",
+                                    LaunchTarget = exe,
+                                    Arguments = args,
+                                    WorkingDirectory = Path.GetDirectoryName(exe) ?? gameDir,
+                                    InstallLocation = gameDir,
+                                    ExecutablePath = exe
+                                });
+                            }
+                            catch
+                            {
+                                // Skip broken goggame info.
+                            }
+                        }
+                    }
+                }
             }
 
             return list;
@@ -360,15 +479,44 @@ namespace PcQuickResume.Services
         private static IEnumerable<InstalledGame> ScanXboxGamePass()
         {
             var list = new List<InstalledGame>();
+            var rootsToCheck = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             foreach (var drive in DriveInfo.GetDrives())
             {
                 if (drive.DriveType != DriveType.Fixed || !drive.IsReady)
                     continue;
 
-                string xboxDir = Path.Combine(drive.RootDirectory.FullName, "XboxGames");
-                if (!Directory.Exists(xboxDir))
-                    continue;
+                string root = drive.RootDirectory.FullName;
+                string gamingRootFile = Path.Combine(root, ".GamingRoot");
+                if (File.Exists(gamingRootFile))
+                {
+                    try
+                    {
+                        string? relativeFolder = ParseGamingRootFile(File.ReadAllBytes(gamingRootFile));
+                        if (!string.IsNullOrWhiteSpace(relativeFolder))
+                        {
+                            string combined = Path.Combine(root, relativeFolder.TrimStart('\\', '/'));
+                            if (Directory.Exists(combined))
+                                rootsToCheck.Add(combined);
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore unreadable .GamingRoot.
+                    }
+                }
 
+                string defaultXboxGames = Path.Combine(root, "XboxGames");
+                if (Directory.Exists(defaultXboxGames))
+                    rootsToCheck.Add(defaultXboxGames);
+
+                string altXbox = Path.Combine(root, "Xbox");
+                if (Directory.Exists(altXbox))
+                    rootsToCheck.Add(altXbox);
+            }
+
+            foreach (string xboxDir in rootsToCheck)
+            {
                 foreach (string gameDir in Directory.EnumerateDirectories(xboxDir))
                 {
                     string[] candidates =
@@ -396,6 +544,30 @@ namespace PcQuickResume.Services
             }
 
             return list;
+        }
+
+        internal static string? ParseGamingRootFile(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length < 4)
+                return null;
+
+            // Formato binário RGBX + uint32 + string UTF-16LE terminada em nulo.
+            int offset = 0;
+            if (bytes.Length >= 8 &&
+                bytes[0] == (byte)'R' &&
+                bytes[1] == (byte)'G' &&
+                bytes[2] == (byte)'B' &&
+                bytes[3] == (byte)'X')
+            {
+                offset = 8;
+            }
+
+            string decoded = Encoding.Unicode.GetString(bytes, offset, bytes.Length - offset);
+            string cleaned = new string(decoded.TakeWhile(c => c != '\0').ToArray())
+                .Trim()
+                .Trim('\\', '/');
+
+            return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
         }
 
         internal static InstalledGame? ParseXboxGameConfigXml(string xml, string contentDirectory)
@@ -426,6 +598,26 @@ namespace PcQuickResume.Services
             if (string.IsNullOrWhiteSpace(launchTarget))
                 return null;
 
+            // Tenta extrair imagem de capa/splash do MicrosoftGame.config
+            string coverPath = string.Empty;
+            if (shellVisuals != null && !string.IsNullOrWhiteSpace(contentDirectory))
+            {
+                string[] imgAttrs = { "SplashScreenImage", "Square480x480Logo", "Square150x150Logo", "Logo", "StoreLogo" };
+                foreach (string attr in imgAttrs)
+                {
+                    string relImg = shellVisuals.Attribute(attr)?.Value ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(relImg))
+                    {
+                        string candidate = Path.Combine(contentDirectory, relImg.Replace('/', '\\'));
+                        if (File.Exists(candidate))
+                        {
+                            coverPath = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+
             return new InstalledGame
             {
                 Id = $"xbox:{displayName}",
@@ -434,37 +626,76 @@ namespace PcQuickResume.Services
                 LaunchTarget = launchTarget,
                 InstallLocation = contentDirectory,
                 ExecutablePath = fullExe,
-                WorkingDirectory = contentDirectory
+                WorkingDirectory = contentDirectory,
+                CoverImagePath = coverPath,
+                ArtworkSource = !string.IsNullOrWhiteSpace(coverPath) ? "Loja" : string.Empty
             };
         }
 
         private static IEnumerable<InstalledGame> ScanUbisoft()
         {
             var list = new List<InstalledGame>();
-            using var installsKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs");
-            if (installsKey == null)
-                return list;
-
-            foreach (string id in installsKey.GetSubKeyNames())
+            using (var installsKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs"))
             {
-                using var gameKey = installsKey.OpenSubKey(id);
-                string installDir = gameKey?.GetValue("InstallDir") as string ?? string.Empty;
-                if (string.IsNullOrWhiteSpace(installDir) || !Directory.Exists(installDir))
-                    continue;
-
-                string displayName = Registry.GetValue(
-                    $@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install {id}",
-                    "DisplayName",
-                    null) as string ?? new DirectoryInfo(installDir).Name;
-
-                list.Add(new InstalledGame
+                if (installsKey != null)
                 {
-                    Id = $"ubisoft:{id}",
-                    Name = displayName,
-                    Store = "Ubisoft",
-                    LaunchTarget = $"uplay://launch/{id}/0",
-                    InstallLocation = installDir
-                });
+                    foreach (string id in installsKey.GetSubKeyNames())
+                    {
+                        using var gameKey = installsKey.OpenSubKey(id);
+                        string installDir = gameKey?.GetValue("InstallDir") as string ?? string.Empty;
+                        if (string.IsNullOrWhiteSpace(installDir) || !Directory.Exists(installDir))
+                            continue;
+
+                        string displayName = Registry.GetValue(
+                            $@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install {id}",
+                            "DisplayName",
+                            null) as string ?? new DirectoryInfo(installDir).Name;
+
+                        list.Add(new InstalledGame
+                        {
+                            Id = $"ubisoft:{id}",
+                            ProductId = id,
+                            Name = displayName,
+                            Store = "Ubisoft",
+                            LaunchTarget = $"uplay://launch/{id}/0",
+                            InstallLocation = installDir
+                        });
+                    }
+                }
+            }
+
+            // Fallback: settings.yaml
+            string settingsYaml = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Ubisoft Game Launcher", "settings.yaml");
+            if (File.Exists(settingsYaml))
+            {
+                string text = File.ReadAllText(settingsYaml);
+                var match = Regex.Match(text, @"game_installation_path:\s*(.+)", RegexOptions.IgnoreCase);
+                if (match.Success)
+                {
+                    string gamesPath = match.Groups[1].Value.Trim().Trim('"', '\'');
+                    if (Directory.Exists(gamesPath))
+                    {
+                        foreach (string dir in Directory.EnumerateDirectories(gamesPath))
+                        {
+                            string exe = FindLikelyGameExecutable(dir);
+                            if (string.IsNullOrWhiteSpace(exe))
+                                continue;
+
+                            list.Add(new InstalledGame
+                            {
+                                Id = $"ubisoft-dir:{dir}",
+                                Name = new DirectoryInfo(dir).Name,
+                                Store = "Ubisoft",
+                                LaunchTarget = exe,
+                                ExecutablePath = exe,
+                                InstallLocation = dir,
+                                WorkingDirectory = Path.GetDirectoryName(exe) ?? dir
+                            });
+                        }
+                    }
+                }
             }
 
             return list;
@@ -496,6 +727,10 @@ namespace PcQuickResume.Services
                     if (string.IsNullOrWhiteSpace(displayName) || string.IsNullOrWhiteSpace(installDir) || !Directory.Exists(installDir))
                         continue;
 
+                    // Evita duplicar jogos da EA instalados via Steam.
+                    if (installDir.Contains(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
                     string exe = FindLikelyGameExecutable(installDir);
                     if (string.IsNullOrWhiteSpace(exe))
                         continue;
@@ -519,75 +754,263 @@ namespace PcQuickResume.Services
         private static IEnumerable<InstalledGame> ScanBattleNet()
         {
             var list = new List<InstalledGame>();
-            using var uninstallKey = Registry.LocalMachine.OpenSubKey(
-                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall");
-            if (uninstallKey == null)
+            var uninstallRoots = new (RegistryKey Hive, string Path)[]
+            {
+                (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+                (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+                (Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")
+            };
+
+            foreach (var (hive, subPath) in uninstallRoots)
+            {
+                using var uninstallKey = hive.OpenSubKey(subPath);
+                if (uninstallKey == null)
+                    continue;
+
+                foreach (string subName in uninstallKey.GetSubKeyNames())
+                {
+                    using var appKey = uninstallKey.OpenSubKey(subName);
+                    if (appKey == null)
+                        continue;
+
+                    string publisher = appKey.GetValue("Publisher") as string ?? string.Empty;
+                    string displayName = appKey.GetValue("DisplayName") as string ?? string.Empty;
+                    string installLoc = appKey.GetValue("InstallLocation") as string ?? string.Empty;
+
+                    bool isBlizzard =
+                        publisher.Contains("Blizzard", StringComparison.OrdinalIgnoreCase) ||
+                        installLoc.Contains(@"\Blizzard\", StringComparison.OrdinalIgnoreCase);
+
+                    if (!isBlizzard)
+                        continue;
+                    if (string.IsNullOrWhiteSpace(displayName) ||
+                        string.Equals(displayName, "Battle.net", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    if (string.IsNullOrWhiteSpace(installLoc) || !Directory.Exists(installLoc))
+                        continue;
+
+                    string exe = FindLikelyGameExecutable(installLoc);
+                    if (string.IsNullOrWhiteSpace(exe))
+                        continue;
+
+                    list.Add(new InstalledGame
+                    {
+                        Id = $"bnet:{displayName}",
+                        Name = displayName,
+                        Store = "Battle.net",
+                        LaunchTarget = exe,
+                        InstallLocation = installLoc,
+                        ExecutablePath = exe,
+                        WorkingDirectory = Path.GetDirectoryName(exe) ?? installLoc
+                    });
+                }
+            }
+
+            // Fallback: pastas <Drive>:\Blizzard\*
+            foreach (var drive in DriveInfo.GetDrives())
+            {
+                if (drive.DriveType != DriveType.Fixed || !drive.IsReady)
+                    continue;
+
+                string blizzDir = Path.Combine(drive.RootDirectory.FullName, "Blizzard");
+                if (!Directory.Exists(blizzDir))
+                    continue;
+
+                foreach (string dir in Directory.EnumerateDirectories(blizzDir))
+                {
+                    string name = new DirectoryInfo(dir).Name;
+                    if (string.Equals(name, "Battle.net", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string exe = FindLikelyGameExecutable(dir);
+                    if (string.IsNullOrWhiteSpace(exe))
+                        continue;
+
+                    list.Add(new InstalledGame
+                    {
+                        Id = $"bnet-dir:{dir}",
+                        Name = name,
+                        Store = "Battle.net",
+                        LaunchTarget = exe,
+                        InstallLocation = dir,
+                        ExecutablePath = exe,
+                        WorkingDirectory = Path.GetDirectoryName(exe) ?? dir
+                    });
+                }
+            }
+
+            return list;
+        }
+
+        private static IEnumerable<InstalledGame> ScanAmazonGames()
+        {
+            var list = new List<InstalledGame>();
+            string dbPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Amazon Games", "Data", "Games", "Sql", "GameInstallInfo.sqlite");
+            if (!File.Exists(dbPath))
                 return list;
 
-            foreach (string subName in uninstallKey.GetSubKeyNames())
+            const string sql = "SELECT Id, ProductTitle, InstallDirectory FROM DbSet WHERE Installed = 1";
+            var rows = WinSqlite.QueryRows(dbPath, sql, row => (
+                Id: row.GetString(0),
+                Title: row.GetString(1),
+                Dir: row.GetString(2)
+            ));
+
+            foreach (var row in rows)
             {
-                using var appKey = uninstallKey.OpenSubKey(subName);
-                if (appKey == null)
+                if (string.IsNullOrWhiteSpace(row.Title) || string.IsNullOrWhiteSpace(row.Dir) || !Directory.Exists(row.Dir))
                     continue;
 
-                string publisher = appKey.GetValue("Publisher") as string ?? string.Empty;
-                string displayName = appKey.GetValue("DisplayName") as string ?? string.Empty;
-                string installLoc = appKey.GetValue("InstallLocation") as string ?? string.Empty;
-
-                if (!publisher.Contains("Blizzard", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (string.IsNullOrWhiteSpace(displayName) ||
-                    string.Equals(displayName, "Battle.net", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                if (string.IsNullOrWhiteSpace(installLoc) || !Directory.Exists(installLoc))
-                    continue;
-
-                string exe = FindLikelyGameExecutable(installLoc);
+                string exe = FindLikelyGameExecutable(row.Dir);
                 if (string.IsNullOrWhiteSpace(exe))
                     continue;
 
                 list.Add(new InstalledGame
                 {
-                    Id = $"bnet:{displayName}",
-                    Name = displayName,
-                    Store = "Battle.net",
+                    Id = $"amazon:{row.Id}",
+                    ProductId = row.Id,
+                    Name = row.Title,
+                    Store = "Amazon",
                     LaunchTarget = exe,
-                    InstallLocation = installLoc,
+                    InstallLocation = row.Dir,
                     ExecutablePath = exe,
-                    WorkingDirectory = Path.GetDirectoryName(exe) ?? installLoc
+                    WorkingDirectory = Path.GetDirectoryName(exe) ?? row.Dir
                 });
             }
 
             return list;
         }
 
-        private static string FindLikelyGameExecutable(string directory)
+        private static IEnumerable<InstalledGame> ScanCustomFolders(IEnumerable<string> customFolders)
         {
+            var list = new List<InstalledGame>();
+            if (customFolders == null)
+                return list;
+
+            foreach (string folder in customFolders.Where(f => !string.IsNullOrWhiteSpace(f) && Directory.Exists(f)))
+            {
+                // Primeiro tenta subpastas imediatas (ex.: D:\Recompilados\ForzaHorizon1-ReImagined)
+                foreach (string sub in Directory.EnumerateDirectories(folder))
+                {
+                    string exe = FindLikelyGameExecutable(sub);
+                    if (string.IsNullOrWhiteSpace(exe))
+                        continue;
+
+                    list.Add(new InstalledGame
+                    {
+                        Id = $"local-dir:{sub}",
+                        Name = CleanLocalFolderName(new DirectoryInfo(sub).Name),
+                        Store = "Local",
+                        LaunchTarget = exe,
+                        InstallLocation = sub,
+                        ExecutablePath = exe,
+                        WorkingDirectory = Path.GetDirectoryName(exe) ?? sub
+                    });
+                }
+
+                // Se a própria pasta tiver um .exe na raiz, adiciona também.
+                string rootExe = FindLikelyGameExecutable(folder, maxDepth: 0);
+                if (!string.IsNullOrWhiteSpace(rootExe))
+                {
+                    list.Add(new InstalledGame
+                    {
+                        Id = $"local-dir:{folder}",
+                        Name = CleanLocalFolderName(new DirectoryInfo(folder).Name),
+                        Store = "Local",
+                        LaunchTarget = rootExe,
+                        InstallLocation = folder,
+                        ExecutablePath = rootExe,
+                        WorkingDirectory = Path.GetDirectoryName(rootExe) ?? folder
+                    });
+                }
+            }
+
+            return list;
+        }
+
+        private static string CleanLocalFolderName(string folderName)
+        {
+            return folderName.Replace('-', ' ').Replace('_', ' ').Trim();
+        }
+
+        internal static string FindLikelyGameExecutable(string directory, int maxDepth = 2)
+        {
+            if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+                return string.Empty;
+
+            string[] blockedTerms =
+            {
+                "unins", "setup", "touchup", "cleanup", "redist", "eacoreserver",
+                "crash", "report", "update", "vcredist", "dxsetup", "blizzarderror",
+                "texcompress", "error", "helper"
+            };
+
             try
             {
-                string[] blockedTerms =
+                // Prioriza executáveis válidos na raiz (evita pegar runtime interno quando há launcher do próprio jogo na raiz).
+                for (int depth = 0; depth <= maxDepth; depth++)
                 {
-                    "unins", "setup", "touchup", "cleanup", "redist", "eacoreserver",
-                    "crash", "report", "launcher", "update", "vcredist", "dxsetup"
-                };
-
-                var candidates = Directory.EnumerateFiles(directory, "*.exe", SearchOption.TopDirectoryOnly)
-                    .Where(path =>
+                    var dirs = GetDirectoriesAtDepth(directory, depth);
+                    var candidates = new List<string>();
+                    foreach (string d in dirs)
                     {
-                        string name = Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
-                        return !blockedTerms.Any(term => name.Contains(term));
-                    })
-                    .OrderByDescending(path => new FileInfo(path).Length)
-                    .ToList();
+                        try
+                        {
+                            foreach (string path in Directory.EnumerateFiles(d, "*.exe", SearchOption.TopDirectoryOnly))
+                            {
+                                string name = Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
+                                if (!blockedTerms.Any(term => name.Contains(term)))
+                                    candidates.Add(path);
+                            }
+                        }
+                        catch
+                        {
+                            // Skip inaccessible subdir.
+                        }
+                    }
 
-                return candidates.FirstOrDefault() ?? string.Empty;
+                    if (candidates.Count > 0)
+                    {
+                        return candidates
+                            .OrderByDescending(path => new FileInfo(path).Length)
+                            .First();
+                    }
+                }
             }
             catch
             {
                 return string.Empty;
             }
+
+            return string.Empty;
+        }
+
+        private static List<string> GetDirectoriesAtDepth(string root, int depth)
+        {
+            var current = new List<string> { root };
+            for (int i = 0; i < depth; i++)
+            {
+                var next = new List<string>();
+                foreach (string d in current)
+                {
+                    try
+                    {
+                        next.AddRange(Directory.EnumerateDirectories(d));
+                    }
+                    catch
+                    {
+                        // Skip inaccessible folder.
+                    }
+                }
+                current = next;
+                if (current.Count == 0)
+                    break;
+            }
+            return current;
         }
 
         private static void TryRun(Action action)

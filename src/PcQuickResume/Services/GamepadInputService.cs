@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using PcQuickResume.Interop;
 
@@ -16,21 +19,39 @@ namespace PcQuickResume.Services
     public sealed class GamepadInputService : IDisposable
     {
         private const short StickDeadzone = 16000;
+        private static readonly string[] IgnoredDeviceTerms =
+        {
+            "wheel", "pedal", "shifter", "handbrake", "pxn", "ruito",
+            "simagic", "moza", "fanatec", "g29", "g920", "g923", "thrustmaster"
+        };
+
         private readonly DispatcherTimer _timer;
         private readonly int _comboHoldMs;
         private readonly NativeMethods.XInputButtons _primaryCombo;
+        private readonly NativeMethods.XInputButtons _switchEasyCombo =
+            NativeMethods.XInputButtons.LeftShoulder |
+            NativeMethods.XInputButtons.RightShoulder |
+            NativeMethods.XInputButtons.DPadDown;
         private readonly NativeMethods.XInputButtons _altCombo =
             NativeMethods.XInputButtons.LeftShoulder |
             NativeMethods.XInputButtons.RightShoulder |
             NativeMethods.XInputButtons.Back;
 
         private readonly Stopwatch _comboStopwatch = new Stopwatch();
+        private readonly Stopwatch _guideStopwatch = new Stopwatch();
+        private readonly Stopwatch _winMmRescanStopwatch = new Stopwatch();
+        private readonly List<(uint Id, NativeMethods.JOYCAPSW Caps)> _winMmPads = new List<(uint, NativeMethods.JOYCAPSW)>();
+
         private bool _comboArmed = true;
+        private bool _guideArmed = true;
         private ushort _prevButtons;
         private GamepadDirection? _heldDirection;
         private readonly Stopwatch _dirRepeatStopwatch = new Stopwatch();
+        private string _activeControllerLabel = "Sem controle";
 
         public bool IsOverlayOpen { get; set; }
+        public bool SwapConfirmCancelButtons { get; set; }
+        public string ActiveControllerLabel => _activeControllerLabel;
 
         public event Action? ToggleOverlayRequested;
         public event Action<GamepadDirection>? NavigateDirection;
@@ -40,10 +61,20 @@ namespace PcQuickResume.Services
         public event Action? ActionY;
         public event Action? PrevTab;
         public event Action? NextTab;
+        public event Action<string>? ControllerStatusChanged;
 
-        public GamepadInputService(string comboSpec, int comboHoldMs = 450)
+        private struct UnifiedPadState
         {
-            _comboHoldMs = Math.Max(200, comboHoldMs);
+            public bool Connected;
+            public string DeviceName;
+            public NativeMethods.XInputButtons Buttons;
+            public short ThumbLX;
+            public short ThumbLY;
+        }
+
+        public GamepadInputService(string comboSpec, int comboHoldMs = 350)
+        {
+            _comboHoldMs = Math.Max(200, Math.Min(comboHoldMs, 400));
             _primaryCombo = ParseCombo(comboSpec);
 
             _timer = new DispatcherTimer(DispatcherPriority.Input)
@@ -53,7 +84,12 @@ namespace PcQuickResume.Services
             _timer.Tick += OnTick;
         }
 
-        public void Start() => _timer.Start();
+        public void Start()
+        {
+            RefreshWinMmDevices();
+            _winMmRescanStopwatch.Restart();
+            _timer.Start();
+        }
 
         public void Stop() => _timer.Stop();
 
@@ -65,30 +101,34 @@ namespace PcQuickResume.Services
 
         private void OnTick(object? sender, EventArgs e)
         {
-            NativeMethods.XInputGamepad pad = default;
-            bool connected = false;
-
-            for (uint i = 0; i < 4; i++)
+            if (_winMmRescanStopwatch.ElapsedMilliseconds >= 2000)
             {
-                if (NativeMethods.XInputGetState(i, out var state) == 0)
-                {
-                    pad = state.Gamepad;
-                    connected = true;
-                    break;
-                }
+                RefreshWinMmDevices();
+                _winMmRescanStopwatch.Restart();
             }
 
-            if (!connected)
+            UnifiedPadState pad = ReadUnifiedPadState();
+            string newLabel = pad.Connected ? pad.DeviceName : "Sem controle";
+            if (!string.Equals(newLabel, _activeControllerLabel, StringComparison.Ordinal))
+            {
+                _activeControllerLabel = newLabel;
+                ControllerStatusChanged?.Invoke(_activeControllerLabel);
+            }
+
+            if (!pad.Connected)
             {
                 _comboStopwatch.Reset();
+                _guideStopwatch.Reset();
                 _comboArmed = true;
+                _guideArmed = true;
                 _prevButtons = 0;
                 _heldDirection = null;
                 return;
             }
 
-            var buttons = (NativeMethods.XInputButtons)pad.wButtons;
+            var buttons = pad.Buttons;
             bool comboPressed =
+                (buttons & _switchEasyCombo) == _switchEasyCombo ||
                 (buttons & _primaryCombo) == _primaryCombo ||
                 (buttons & _altCombo) == _altCombo;
 
@@ -109,24 +149,55 @@ namespace PcQuickResume.Services
                 _comboArmed = true;
             }
 
+            // Botão Home/PS/Guide segurado por 550ms também abre/fecha o Overlay.
+            if (buttons.HasFlag(NativeMethods.XInputButtons.Guide))
+            {
+                if (!_guideStopwatch.IsRunning)
+                    _guideStopwatch.Restart();
+
+                if (_guideArmed && _guideStopwatch.ElapsedMilliseconds >= 550)
+                {
+                    _guideArmed = false;
+                    ToggleOverlayRequested?.Invoke();
+                }
+            }
+            else
+            {
+                _guideStopwatch.Reset();
+                _guideArmed = true;
+            }
+
+            ushort rawButtons = (ushort)buttons;
             if (!IsOverlayOpen)
             {
-                _prevButtons = pad.wButtons;
+                _prevButtons = rawButtons;
                 _heldDirection = null;
                 return;
             }
 
-            ushort pressedEdge = (ushort)(pad.wButtons & ~_prevButtons);
-            _prevButtons = pad.wButtons;
+            ushort pressedEdge = (ushort)(rawButtons & ~_prevButtons);
+            _prevButtons = rawButtons;
 
-            if ((pressedEdge & (ushort)NativeMethods.XInputButtons.A) != 0) ActionA?.Invoke();
-            if ((pressedEdge & (ushort)NativeMethods.XInputButtons.B) != 0) ActionB?.Invoke();
+            bool pressedA = (pressedEdge & (ushort)NativeMethods.XInputButtons.A) != 0;
+            bool pressedB = (pressedEdge & (ushort)NativeMethods.XInputButtons.B) != 0;
+
+            if (SwapConfirmCancelButtons)
+            {
+                if (pressedA) ActionB?.Invoke();
+                if (pressedB) ActionA?.Invoke();
+            }
+            else
+            {
+                if (pressedA) ActionA?.Invoke();
+                if (pressedB) ActionB?.Invoke();
+            }
+
             if ((pressedEdge & (ushort)NativeMethods.XInputButtons.X) != 0) ActionX?.Invoke();
             if ((pressedEdge & (ushort)NativeMethods.XInputButtons.Y) != 0) ActionY?.Invoke();
             if ((pressedEdge & (ushort)NativeMethods.XInputButtons.LeftShoulder) != 0) PrevTab?.Invoke();
             if ((pressedEdge & (ushort)NativeMethods.XInputButtons.RightShoulder) != 0) NextTab?.Invoke();
 
-            GamepadDirection? currentDir = GetDirection(buttons, pad.sThumbLX, pad.sThumbLY);
+            GamepadDirection? currentDir = GetDirection(buttons, pad.ThumbLX, pad.ThumbLY);
             if (currentDir == null)
             {
                 _heldDirection = null;
@@ -145,6 +216,179 @@ namespace PcQuickResume.Services
                 _dirRepeatStopwatch.Restart();
                 NavigateDirection?.Invoke(currentDir.Value);
             }
+        }
+
+        private UnifiedPadState ReadUnifiedPadState()
+        {
+            UnifiedPadState firstConnected = default;
+            bool hasXInput = false;
+
+            // 1. XInput (Xbox / ViGEm Xbox 360)
+            for (uint i = 0; i < 4; i++)
+            {
+                if (NativeMethods.XInputGetState(i, out var state) == 0)
+                {
+                    hasXInput = true;
+                    var candidate = new UnifiedPadState
+                    {
+                        Connected = true,
+                        DeviceName = $"Xbox (XInput #{i})",
+                        Buttons = (NativeMethods.XInputButtons)state.Gamepad.wButtons,
+                        ThumbLX = state.Gamepad.sThumbLX,
+                        ThumbLY = state.Gamepad.sThumbLY
+                    };
+
+                    bool hasInput =
+                        candidate.Buttons != NativeMethods.XInputButtons.None ||
+                        Math.Abs(candidate.ThumbLX) > StickDeadzone ||
+                        Math.Abs(candidate.ThumbLY) > StickDeadzone;
+
+                    if (hasInput)
+                        return candidate;
+
+                    if (!firstConnected.Connected)
+                        firstConnected = candidate;
+                }
+            }
+
+            // 2. WinMM / DirectInput (DS4 / Switch Pro emulado pelo Sunshine)
+            uint cbSize = (uint)Marshal.SizeOf<NativeMethods.JOYINFOEX>();
+            foreach (var (id, caps) in _winMmPads)
+            {
+                // Se já lemos o controle Xbox via XInput, evita leitura duplicada do mesmo dispositivo.
+                if (hasXInput && caps.wMid == 0x045E)
+                    continue;
+
+                var info = new NativeMethods.JOYINFOEX
+                {
+                    dwSize = cbSize,
+                    dwFlags = NativeMethods.JOY_RETURNALL
+                };
+
+                if (NativeMethods.joyGetPosEx(id, ref info) != 0)
+                    continue;
+
+                var mappedButtons = MapWinMmButtons(caps.wMid, info.dwButtons, info.dwPOV);
+                short lx = (short)Math.Clamp((int)info.dwXpos - 32768, -32767, 32767);
+                short ly = (short)Math.Clamp(32767 - (int)info.dwYpos, -32767, 32767);
+
+                string label = caps.wMid switch
+                {
+                    0x054C => "DS4 / Switch (Sunshine)",
+                    0x057E => "Nintendo Switch",
+                    _ => string.IsNullOrWhiteSpace(caps.szPname) ? $"Gamepad HID #{id}" : caps.szPname
+                };
+
+                var candidate = new UnifiedPadState
+                {
+                    Connected = true,
+                    DeviceName = label,
+                    Buttons = mappedButtons,
+                    ThumbLX = lx,
+                    ThumbLY = ly
+                };
+
+                bool hasInput =
+                    mappedButtons != NativeMethods.XInputButtons.None ||
+                    Math.Abs(lx) > StickDeadzone ||
+                    Math.Abs(ly) > StickDeadzone;
+
+                if (hasInput)
+                    return candidate;
+
+                if (!firstConnected.Connected)
+                    firstConnected = candidate;
+            }
+
+            return firstConnected;
+        }
+
+        private void RefreshWinMmDevices()
+        {
+            _winMmPads.Clear();
+            uint numDevs = Math.Min(NativeMethods.joyGetNumDevs(), 16);
+            uint cbCaps = (uint)Marshal.SizeOf<NativeMethods.JOYCAPSW>();
+
+            for (uint i = 0; i < numDevs; i++)
+            {
+                if (NativeMethods.joyGetDevCapsW(new UIntPtr(i), out var caps, cbCaps) != 0)
+                    continue;
+
+                // Ignora volantes, pedais e periféricos de sim racing sem POV / poucos botões.
+                if ((caps.wCaps & NativeMethods.JOYCAPS_HASPOV) == 0 || caps.wNumButtons < 10)
+                    continue;
+
+                string lowerName = (caps.szPname ?? string.Empty).ToLowerInvariant();
+                if (IgnoredDeviceTerms.Any(term => lowerName.Contains(term)))
+                    continue;
+
+                _winMmPads.Add((i, caps));
+            }
+        }
+
+        internal static NativeMethods.XInputButtons MapWinMmButtons(ushort vendorId, uint dwButtons, uint dwPov)
+        {
+            var result = NativeMethods.XInputButtons.None;
+
+            // POV Hat (0..35900, 0xFFFF = neutro)
+            if (dwPov != NativeMethods.JOY_POVCENTERED && dwPov < 36000)
+            {
+                if (dwPov <= 4500 || dwPov >= 31500)
+                    result |= NativeMethods.XInputButtons.DPadUp;
+                if (dwPov >= 4500 && dwPov <= 13500)
+                    result |= NativeMethods.XInputButtons.DPadRight;
+                if (dwPov >= 13500 && dwPov <= 22500)
+                    result |= NativeMethods.XInputButtons.DPadDown;
+                if (dwPov >= 22500 && dwPov <= 31500)
+                    result |= NativeMethods.XInputButtons.DPadLeft;
+            }
+
+            if (vendorId == 0x054C)
+            {
+                // Sony DualShock 4 / DualSense (Sunshine auto-seleciona DS4 para Nintendo Switch!)
+                if ((dwButtons & (1u << 0)) != 0) result |= NativeMethods.XInputButtons.X;             // Square
+                if ((dwButtons & (1u << 1)) != 0) result |= NativeMethods.XInputButtons.A;             // Cross
+                if ((dwButtons & (1u << 2)) != 0) result |= NativeMethods.XInputButtons.B;             // Circle
+                if ((dwButtons & (1u << 3)) != 0) result |= NativeMethods.XInputButtons.Y;             // Triangle
+                if ((dwButtons & (1u << 4)) != 0) result |= NativeMethods.XInputButtons.LeftShoulder;  // L1
+                if ((dwButtons & (1u << 5)) != 0) result |= NativeMethods.XInputButtons.RightShoulder; // R1
+                if ((dwButtons & (1u << 8)) != 0) result |= NativeMethods.XInputButtons.Back;          // Share/Select
+                if ((dwButtons & (1u << 9)) != 0) result |= NativeMethods.XInputButtons.Start;         // Options/Start
+                if ((dwButtons & (1u << 10)) != 0) result |= NativeMethods.XInputButtons.LeftThumb;    // L3
+                if ((dwButtons & (1u << 11)) != 0) result |= NativeMethods.XInputButtons.RightThumb;   // R3
+                if ((dwButtons & (1u << 12)) != 0) result |= NativeMethods.XInputButtons.Guide;        // PS / Home
+            }
+            else if (vendorId == 0x057E)
+            {
+                // Nintendo Switch Pro direto
+                if ((dwButtons & (1u << 0)) != 0) result |= NativeMethods.XInputButtons.A;             // South (B)
+                if ((dwButtons & (1u << 1)) != 0) result |= NativeMethods.XInputButtons.B;             // East (A)
+                if ((dwButtons & (1u << 2)) != 0) result |= NativeMethods.XInputButtons.X;             // West (Y)
+                if ((dwButtons & (1u << 3)) != 0) result |= NativeMethods.XInputButtons.Y;             // North (X)
+                if ((dwButtons & (1u << 4)) != 0) result |= NativeMethods.XInputButtons.LeftShoulder;  // L
+                if ((dwButtons & (1u << 5)) != 0) result |= NativeMethods.XInputButtons.RightShoulder; // R
+                if ((dwButtons & (1u << 8)) != 0) result |= NativeMethods.XInputButtons.Back;          // Minus
+                if ((dwButtons & (1u << 9)) != 0) result |= NativeMethods.XInputButtons.Start;         // Plus
+                if ((dwButtons & (1u << 10)) != 0) result |= NativeMethods.XInputButtons.LeftThumb;    // L3
+                if ((dwButtons & (1u << 11)) != 0) result |= NativeMethods.XInputButtons.RightThumb;   // R3
+                if ((dwButtons & (1u << 12)) != 0) result |= NativeMethods.XInputButtons.Guide;        // Home
+            }
+            else
+            {
+                // Gamepad HID genérico
+                if ((dwButtons & (1u << 0)) != 0) result |= NativeMethods.XInputButtons.A;
+                if ((dwButtons & (1u << 1)) != 0) result |= NativeMethods.XInputButtons.B;
+                if ((dwButtons & (1u << 2)) != 0) result |= NativeMethods.XInputButtons.X;
+                if ((dwButtons & (1u << 3)) != 0) result |= NativeMethods.XInputButtons.Y;
+                if ((dwButtons & (1u << 4)) != 0) result |= NativeMethods.XInputButtons.LeftShoulder;
+                if ((dwButtons & (1u << 5)) != 0) result |= NativeMethods.XInputButtons.RightShoulder;
+                if ((dwButtons & (1u << 6)) != 0) result |= NativeMethods.XInputButtons.Back;
+                if ((dwButtons & (1u << 7)) != 0) result |= NativeMethods.XInputButtons.Start;
+                if ((dwButtons & (1u << 8)) != 0) result |= NativeMethods.XInputButtons.LeftThumb;
+                if ((dwButtons & (1u << 9)) != 0) result |= NativeMethods.XInputButtons.RightThumb;
+            }
+
+            return result;
         }
 
         private static GamepadDirection? GetDirection(NativeMethods.XInputButtons buttons, short lx, short ly)

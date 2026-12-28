@@ -88,7 +88,10 @@ namespace PcQuickResume
             _rdpSession.RdpConnected += OnRdpConnected;
             _rdpSession.ConsoleConnected += () => Dispatcher.BeginInvoke(() => _overlay.RefreshSessionStatus());
 
-            _gamepad = new GamepadInputService(_settings.GamepadCombo, _settings.ComboHoldMs);
+            _gamepad = new GamepadInputService(_settings.GamepadCombo, _settings.ComboHoldMs)
+            {
+                SwapConfirmCancelButtons = _settings.SwapConfirmCancelButtons
+            };
             _gamepad.ToggleOverlayRequested += ToggleOverlay;
             _gamepad.NavigateDirection += dir => _overlay.HandleGamepadDirection(dir);
             _gamepad.ActionA += () => _overlay.HandleGamepadA();
@@ -97,9 +100,13 @@ namespace PcQuickResume
             _gamepad.ActionY += () => _overlay.HandleGamepadY();
             _gamepad.PrevTab += () => _overlay.HandleGamepadTab(-1);
             _gamepad.NextTab += () => _overlay.HandleGamepadTab(1);
+            _gamepad.ControllerStatusChanged += label => Dispatcher.BeginInvoke(() => _overlay.SetControllerStatus(label));
             _gamepad.Start();
 
+            _overlay.SetControllerStatus(_gamepad.ActiveControllerLabel);
             _overlay.OverlayHidden += () => _gamepad.IsOverlayOpen = false;
+            _overlay.SwapButtonsChanged += swap => _gamepad.SwapConfirmCancelButtons = swap;
+            _overlay.ElevateRequested += RestartAsAdmin;
             _overlay.LibraryReloaded += games =>
             {
                 _installedGames = games;
@@ -128,7 +135,7 @@ namespace PcQuickResume
                 _trayIcon?.ShowBalloonTip(
                     2500,
                     "PC Quick Resume ativo",
-                    $"Atalhos: {_settings.ToggleOverlayHotkey} ou segure Select + R3 no controle.",
+                    $"Atalhos: {_settings.ToggleOverlayHotkey} ou segure L1 + R1 + Baixo no controle.",
                     ToolTipIcon.Info);
             }
         }
@@ -141,6 +148,10 @@ namespace PcQuickResume
             menu.Items.Add("Abrir Overlay Quick Resume (Ctrl+Alt+Q)", null, (_, __) => ShowOverlay());
             menu.Items.Add("Pausar Jogo Atual (Ctrl+Alt+P)", null, async (_, __) => await QuickPauseActiveGameAsync());
             menu.Items.Add("Retomar Todos os Jogos (Ctrl+Alt+Shift+R)", null, (_, __) => EmergencyResumeAll());
+            if (!_hasDebugPrivilege)
+            {
+                menu.Items.Add("Reiniciar como Administrador (Game Pass / Jogos Admin)", null, (_, __) => RestartAsAdmin());
+            }
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Sair do RDP -> Modo Moonlight (tscon)", null, (_, __) =>
             {
@@ -261,6 +272,31 @@ namespace PcQuickResume
                     "Proteção RDP ativada",
                     $"Conexão RDP detectada: {result.Message}",
                     ToolTipIcon.Info);
+            }
+        }
+
+        private void RestartAsAdmin()
+        {
+            try
+            {
+                string? exePath = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(exePath))
+                    return;
+
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = exePath,
+                    Arguments = "--show-overlay",
+                    UseShellExecute = true,
+                    Verb = "runas"
+                };
+
+                System.Diagnostics.Process.Start(psi);
+                Shutdown();
+            }
+            catch
+            {
+                // Usuário cancelou o prompt de UAC.
             }
         }
 

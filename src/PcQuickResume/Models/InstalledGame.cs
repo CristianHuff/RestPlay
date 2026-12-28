@@ -6,6 +6,7 @@ namespace PcQuickResume.Models
     public sealed class InstalledGame
     {
         public string Id { get; set; } = string.Empty;
+        public string ProductId { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
         public string Store { get; set; } = "Local";
         public string LaunchTarget { get; set; } = string.Empty;
@@ -13,6 +14,10 @@ namespace PcQuickResume.Models
         public string WorkingDirectory { get; set; } = string.Empty;
         public string InstallLocation { get; set; } = string.Empty;
         public string ExecutablePath { get; set; } = string.Empty;
+        public string CoverImagePath { get; set; } = string.Empty;
+        public string IconImagePath { get; set; } = string.Empty;
+        public string ArtworkSource { get; set; } = string.Empty;
+        public bool IsUtility { get; set; }
         public bool IsPinned { get; set; }
 
         [JsonIgnore]

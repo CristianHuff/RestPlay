@@ -8,9 +8,10 @@ Utilitário leve para Windows (C# / .NET 9, zero dependências externas) inspira
 - **Sequência segura de pausa**: remove `Topmost` → minimiza com o processo vivo → oculta da barra de tarefas (limpa o desktop de trabalho) → congela threads (`NtSuspendProcess`) → despeja a RAM do jogo para o SSD (`EmptyWorkingSet`).
 - **Troca inteligente**: retomar um slot com outro jogo aberto pausa automaticamente o jogo atual (mesmo com os 3 slots cheios).
 - **Menu Home / Biblioteca multi-lojas integrada (sem Playnite)**: detecta automaticamente jogos instalados em **Steam**, **Epic Games**, **GOG**, **Xbox / PC Game Pass**, **Ubisoft Connect**, **EA App**, **Battle.net**, pasta `%LOCALAPPDATA%\PcQuickResume\Shortcuts` e jogos **fixados com 1 clique**.
-- **Controle (`XInput`) + teclado**:
-  - Controle: segure **`Select + R3`** (ou **`LB + RB + Select`**) por `0,45 s` para abrir/fechar o Overlay.
-  - Dentro do Overlay: `D-Pad/Analógico` navega, **`[A]`** retoma/abre, **`[B]`** fecha, **`[X]`** pausa o jogo atual, **`[Y]`** encerra um slot, **`[LB/RB]`** troca de loja.
+- **Controle universal (`XInput` + `WinMM / DirectInput`) + teclado**:
+  - Funciona tanto com controles Xbox (`XInput`) quanto com **DualShock 4 / Nintendo Switch emulado pelo Sunshine** (ignorando volantes/pedais de Sim Racing).
+  - Controle: segure **`L1 + R1 + Baixo`** (recomendado no Switch), **`Select + R3`**, **`L1 + R1 + Select`** ou o botão **`Home / PS`** para abrir/fechar o Overlay.
+  - Dentro do Overlay: `D-Pad/Analógico` navega (com rolagem automática), **`[A]`** retoma/abre, **`[B]`** fecha, **`[X]`** pausa o jogo atual, **`[Y]`** encerra um slot, **`[LB/RB]`** troca de loja. Há toggle **`Inverter A/B (layout Nintendo Switch)`** no topo da biblioteca.
   - Teclado: **`Ctrl + Alt + Q`** (Overlay), **`Ctrl + Alt + P`** (pausa rápida), **`Ctrl + Alt + Shift + R`** (retomar todos em emergência).
 - **Blindagem para RDP (`Session Guard`)**:
   - Pausa e oculta automaticamente jogos detectados abertos se uma sessão RDP conectar.

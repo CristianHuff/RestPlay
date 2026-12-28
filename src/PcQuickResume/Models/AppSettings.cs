@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 
 namespace PcQuickResume.Models
@@ -16,11 +17,16 @@ namespace PcQuickResume.Models
         public bool HideFromTaskbarWhenPaused { get; set; } = true;
         public bool TrimRamToSsdOnPause { get; set; } = true;
         public bool AutoPauseOnRdpConnect { get; set; } = true;
+        public string LudotecaPath { get; set; } = @"E:\Games e Consoles\ludoteca";
+        public bool HideSteamUtilities { get; set; } = true;
+        public bool SwapConfirmCancelButtons { get; set; } = false;
+        public List<string> CustomGameFolders { get; set; } = GetDefaultCustomGameFolders();
         public List<InstalledGame> PinnedGames { get; set; } = new List<InstalledGame>();
         public List<string> IgnoredProcessNames { get; set; } = new List<string>
         {
             "explorer",
             "PcQuickResume",
+            "Antigravity",
             "sunshine",
             "apollo",
             "steam",
@@ -53,6 +59,24 @@ namespace PcQuickResume.Models
             "firefox"
         };
 
+        public static List<string> GetDefaultCustomGameFolders()
+        {
+            var candidates = new[]
+            {
+                @"D:\Recompilados",
+                @"E:\Games e Consoles\Recompilados",
+                @"D:\Abandoware",
+                @"D:\wow"
+            };
+            var list = new List<string>();
+            foreach (var dir in candidates)
+            {
+                if (Directory.Exists(dir))
+                    list.Add(dir);
+            }
+            return list;
+        }
+
         public static string GetDefaultDataDirectory()
         {
             return Path.Combine(
@@ -79,7 +103,12 @@ namespace PcQuickResume.Models
                         if (loaded.MaxSlots < 1 || loaded.MaxSlots > 6)
                             loaded.MaxSlots = 3;
                         loaded.PinnedGames ??= new List<InstalledGame>();
+                        loaded.CustomGameFolders ??= GetDefaultCustomGameFolders();
                         loaded.IgnoredProcessNames ??= new AppSettings().IgnoredProcessNames;
+                        if (!loaded.IgnoredProcessNames.Contains("Antigravity", StringComparer.OrdinalIgnoreCase))
+                            loaded.IgnoredProcessNames.Add("Antigravity");
+                        if (string.IsNullOrWhiteSpace(loaded.LudotecaPath))
+                            loaded.LudotecaPath = @"E:\Games e Consoles\ludoteca";
                         return loaded;
                     }
                 }

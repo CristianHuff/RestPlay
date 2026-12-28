@@ -27,8 +27,9 @@ namespace PcQuickResume.Tests
 
             RunTest("ParseSteamLibraryFolders & ParseSteamAcf", TestSteamParsers);
             RunTest("ParseEpicManifestJson", TestEpicParser);
-            RunTest("ParseXboxGameConfigXml", TestXboxParser);
-            RunTest("StoreGameScanner.ScanAll smoke test", TestScannerSmoke);
+            RunTest("ParseXboxGameConfigXml & ParseGamingRootFile", TestXboxParser);
+            RunTest("GamepadInputService.MapWinMmButtons (DS4 / Switch)", TestWinMmMapping);
+            RunTest("StoreGameScanner.ScanAll + Ludoteca artwork", TestScannerSmoke);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -162,6 +163,28 @@ namespace PcQuickResume.Tests
             Assert(game != null, "ParseXboxGameConfigXml retornou null");
             Assert(game!.Store == "Xbox", $"Loja inesperada: {game.Store}");
             Assert(game.Name == "Clair Obscur: Expedition 33", $"Nome inesperado: {game.Name}");
+
+            // Testa .GamingRoot binário RGBX + uint32 + UTF-16LE "Xbox\0"
+            byte[] header = new byte[] { (byte)'R', (byte)'G', (byte)'B', (byte)'X', 1, 0, 0, 0 };
+            byte[] body = System.Text.Encoding.Unicode.GetBytes("Xbox\0");
+            byte[] full = header.Concat(body).ToArray();
+            string? parsedRoot = StoreGameScanner.ParseGamingRootFile(full);
+            Assert(parsedRoot == "Xbox", $"ParseGamingRootFile retornou '{parsedRoot}', esperado 'Xbox'");
+        }
+
+        private static void TestWinMmMapping()
+        {
+            // DualShock 4 (VID 0x054C) usado pelo Sunshine para Nintendo Switch
+            uint ds4Buttons = (1u << 1) | (1u << 4) | (1u << 5); // Cross (A) + L1 + R1
+            var mapped = GamepadInputService.MapWinMmButtons(0x054C, ds4Buttons, 18000); // POV Down
+            Assert(mapped.HasFlag(PcQuickResume.Interop.NativeMethods.XInputButtons.A), "Cross deveria mapear para A");
+            Assert(mapped.HasFlag(PcQuickResume.Interop.NativeMethods.XInputButtons.LeftShoulder), "L1 deveria mapear para LeftShoulder");
+            Assert(mapped.HasFlag(PcQuickResume.Interop.NativeMethods.XInputButtons.RightShoulder), "R1 deveria mapear para RightShoulder");
+            Assert(mapped.HasFlag(PcQuickResume.Interop.NativeMethods.XInputButtons.DPadDown), "POV 18000 deveria mapear para DPadDown");
+
+            var mappedHome = GamepadInputService.MapWinMmButtons(0x054C, 1u << 12, PcQuickResume.Interop.NativeMethods.JOY_POVCENTERED);
+            Assert(mappedHome.HasFlag(PcQuickResume.Interop.NativeMethods.XInputButtons.Guide), "PS/Home deveria mapear para Guide");
+            Assert(!mappedHome.HasFlag(PcQuickResume.Interop.NativeMethods.XInputButtons.DPadUp), "POV neutro não deve disparar DPadUp");
         }
 
         private static void TestScannerSmoke()
@@ -175,6 +198,14 @@ namespace PcQuickResume.Tests
             {
                 Console.WriteLine($"          {grp.Key}: {grp.Count()}");
             }
+
+            int withLudoteca = games.Count(g => g.ArtworkSource == "Ludoteca");
+            int withStore = games.Count(g => g.ArtworkSource == "Loja");
+            int withIcon = games.Count(g => g.ArtworkSource == "Ícone");
+            Console.WriteLine($"       -> Capas/Ícones: Ludoteca={withLudoteca}, Loja={withStore}, Ícone={withIcon}, Sem arte={games.Count - withLudoteca - withStore - withIcon}");
+
+            Assert(games.Any(g => g.Store != "Steam"), "Esperava detectar pelo menos 1 jogo fora da Steam (Xbox/Battle.net/Local).");
+            Assert(withLudoteca + withStore > 0, "Esperava sincronizar capas da Ludoteca ou do cache local da loja.");
         }
 
         private static async Task TestSuspendResumeCycle()

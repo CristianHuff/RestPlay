@@ -4,6 +4,20 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.2.0] - 2026-12-28
+
+### Adicionado
+
+- **Sincronização automática de capas com a Ludoteca (`winsqlite3.dll`)**: leitura somente-leitura de `E:\Games e Consoles\ludoteca\data\ludoteca.db` e `data\covers\`, com fallback para o cache local da Steam (`appcache\librarycache`), imagens de `MicrosoftGame.config` (Xbox) e extração em cache de ícones `.exe`.
+- **Suporte universal a controles (`XInput` + `WinMM / DirectInput`)**: corrige a detecção do Nintendo Switch via Sunshine/Moonlight (que emula DualShock 4 `VID 0x054C`), com filtro para ignorar volantes/pedais de Sim Racing, badge ao vivo do controle conectado no cabeçalho, novo combo rápido **`L1 + R1 + Baixo`** (além de `Select + R3`, `L1 + R1 + Select` e `Home/PS` segurado) e opção **`Inverter A/B (layout Nintendo Switch)`**.
+- **Detecção ampliada de lojas e jogos avulsos**: suporte a `.GamingRoot` no Xbox/Game Pass (`D:\Xbox`), varredura multi-árvore e subpasta até 2 níveis para Battle.net/Blizzard (`D:\Blizzard`), fallback `goggame-*.info` (GOG), `settings.yaml` (Ubisoft Connect), SQLite do Amazon Games e pastas configuráveis (`D:\Recompilados`, `E:\Games e Consoles\Recompilados`, `D:\Abandoware`, `D:\wow`) com botão **`+ Pasta de jogos`**.
+- **Cards verticais estilo console e UX**: miniaturas de capa com gradiente, rolagem automática (`BringIntoView`) ao navegar pelo controle, toggle **`Ocultar VR/Tools`**, botão **`Elevar p/ Admin`** no cabeçalho quando em usuário padrão e `ForceForegroundWindow` ao abrir o Overlay.
+
+### Corrigido
+
+- Adicionado `Antigravity` à lista de processos ignorados para não ser confundido com jogo em execução.
+- Corrigida a detecção de jogos do Battle.net e Xbox que estavam fora de `WOW6432Node` ou `XboxGames`.
+
 ## [0.1.0] - 2026-12-28
 
 ### Adicionado

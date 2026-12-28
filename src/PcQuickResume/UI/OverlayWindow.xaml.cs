@@ -5,8 +5,10 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using PcQuickResume.Interop;
 using PcQuickResume.Models;
 using PcQuickResume.Services;
 
@@ -20,8 +22,10 @@ namespace PcQuickResume.UI
         private readonly bool _hasDebugPrivilege;
         private List<InstalledGame> _allGames;
         private List<InstalledGame> _filteredGames = new List<InstalledGame>();
+        private readonly List<Border> _libraryCardBorders = new List<Border>();
+        private bool _initializingOptions = true;
 
-        private readonly string[] _storeTabs = { "Todos", "Fixados", "Steam", "Epic", "Xbox", "GOG", "Ubisoft", "EA", "Battle.net", "Local" };
+        private readonly string[] _storeTabs = { "Todos", "Fixados", "Steam", "Epic", "Xbox", "GOG", "Ubisoft", "EA", "Battle.net", "Amazon", "Local" };
         private int _selectedTabIndex;
         private bool _focusInSlots = true;
         private int _selectedSlotIndex;
@@ -29,6 +33,8 @@ namespace PcQuickResume.UI
 
         public event Action? OverlayHidden;
         public event Action<List<InstalledGame>>? LibraryReloaded;
+        public event Action<bool>? SwapButtonsChanged;
+        public event Action? ElevateRequested;
 
         public OverlayWindow(
             AppSettings settings,
@@ -44,11 +50,30 @@ namespace PcQuickResume.UI
             _allGames = initialGames;
             _hasDebugPrivilege = hasDebugPrivilege;
 
+            HideUtilitiesCheck.IsChecked = _settings.HideSteamUtilities;
+            SwapButtonsCheck.IsChecked = _settings.SwapConfirmCancelButtons;
+            _initializingOptions = false;
+
             _manager.SlotsChanged += () => Dispatcher.BeginInvoke(() => RefreshAll());
             PrivilegeBadgeText.Text = _hasDebugPrivilege ? "Admin / SeDebug OK" : "Usuário padrão (Game Pass pode exigir Admin)";
             PrivilegeBadgeText.Foreground = _hasDebugPrivilege
                 ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
                 : new SolidColorBrush(Color.FromRgb(251, 191, 36));
+            ElevateButton.Visibility = _hasDebugPrivilege ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        public void SetControllerStatus(string label)
+        {
+            if (string.IsNullOrWhiteSpace(label) || string.Equals(label, "Sem controle", StringComparison.OrdinalIgnoreCase))
+            {
+                ControllerBadgeText.Text = "Sem controle";
+                ControllerBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+            }
+            else
+            {
+                ControllerBadgeText.Text = $"Controle: {label}";
+                ControllerBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+            }
         }
 
         public void PrepareAndShow()
@@ -58,6 +83,9 @@ namespace PcQuickResume.UI
             Show();
             Activate();
             Focus();
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+                NativeMethods.ForceForegroundWindow(hwnd);
         }
 
         public void HideOverlay()
@@ -115,7 +143,7 @@ namespace PcQuickResume.UI
                         ? new SolidColorBrush(Color.FromRgb(56, 189, 248))
                         : new SolidColorBrush(Color.FromRgb(48, 54, 61)),
                     Padding = new Thickness(12),
-                    MinHeight = 205,
+                    MinHeight = 195,
                     Cursor = slot != null ? Cursors.Hand : Cursors.Arrow
                 };
 
@@ -161,7 +189,7 @@ namespace PcQuickResume.UI
                 {
                     content.Children.Add(new Border
                     {
-                        Height = 116,
+                        Height = 110,
                         CornerRadius = new CornerRadius(8),
                         Background = new SolidColorBrush(Color.FromRgb(15, 20, 27)),
                         BorderBrush = new SolidColorBrush(Color.FromRgb(38, 46, 58)),
@@ -181,14 +209,14 @@ namespace PcQuickResume.UI
                 {
                     var thumbBox = new Border
                     {
-                        Height = 116,
+                        Height = 110,
                         CornerRadius = new CornerRadius(8),
                         Background = new SolidColorBrush(Color.FromRgb(15, 20, 27)),
                         ClipToBounds = true,
                         Margin = new Thickness(0, 0, 0, 8)
                     };
 
-                    var bmp = LoadThumbnail(slot.ThumbnailPath);
+                    var bmp = LoadImageCached(slot.ThumbnailPath, 480);
                     if (bmp != null)
                     {
                         thumbBox.Child = new Image { Source = bmp, Stretch = Stretch.UniformToFill };
@@ -277,7 +305,7 @@ namespace PcQuickResume.UI
                 {
                     Content = tab,
                     Margin = new Thickness(0, 0, 6, 0),
-                    Padding = new Thickness(12, 6, 12, 6),
+                    Padding = new Thickness(11, 5, 11, 5),
                     FontSize = 12,
                     FontWeight = selected ? FontWeights.Bold : FontWeights.Normal,
                     Background = selected
@@ -307,6 +335,9 @@ namespace PcQuickResume.UI
             string query = (SearchBox?.Text ?? string.Empty).Trim();
 
             IEnumerable<InstalledGame> seq = _allGames;
+            if (_settings.HideSteamUtilities && tab != "Fixados")
+                seq = seq.Where(g => !g.IsUtility || g.IsPinned);
+
             if (tab == "Fixados")
                 seq = seq.Where(g => g.IsPinned);
             else if (tab != "Todos")
@@ -325,11 +356,13 @@ namespace PcQuickResume.UI
         private void RenderLibraryCards()
         {
             LibraryWrapPanel.Children.Clear();
+            _libraryCardBorders.Clear();
+
             if (_filteredGames.Count == 0)
             {
                 LibraryWrapPanel.Children.Add(new TextBlock
                 {
-                    Text = "Nenhum jogo encontrado neste filtro. Você pode fixar jogos abertos ou colocar atalhos em %LOCALAPPDATA%\\PcQuickResume\\Shortcuts.",
+                    Text = "Nenhum jogo encontrado neste filtro. Use '+ Pasta de jogos', fixe um jogo aberto ou adicione atalhos em %LOCALAPPDATA%\\PcQuickResume\\Shortcuts.",
                     Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                     FontSize = 13,
                     Margin = new Thickness(4, 16, 0, 0)
@@ -345,16 +378,16 @@ namespace PcQuickResume.UI
 
                 var card = new Border
                 {
-                    Width = 228,
-                    Height = 82,
+                    Width = 176,
+                    Height = 236,
                     Margin = new Thickness(0, 0, 12, 12),
-                    Padding = new Thickness(12, 10, 12, 10),
                     CornerRadius = new CornerRadius(10),
                     Background = new SolidColorBrush(Color.FromRgb(22, 27, 34)),
-                    BorderThickness = new Thickness(isFocused ? 2.5 : 1),
+                    BorderThickness = new Thickness(isFocused ? 3 : 1),
                     BorderBrush = isFocused
                         ? new SolidColorBrush(Color.FromRgb(56, 189, 248))
                         : new SolidColorBrush(Color.FromRgb(48, 54, 61)),
+                    ClipToBounds = true,
                     Cursor = Cursors.Hand
                 };
 
@@ -365,42 +398,135 @@ namespace PcQuickResume.UI
                     LaunchGameItem(game);
                 };
 
-                var sp = new StackPanel();
-                var topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-                topRow.Children.Add(new TextBlock
-                {
-                    Text = game.StoreBadge,
-                    FontSize = 10,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = GetStoreColor(game.Store)
-                });
-                if (game.IsPinned)
-                {
-                    var pin = new TextBlock
-                    {
-                        Text = "FIXADO",
-                        FontSize = 10,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36)),
-                        HorizontalAlignment = HorizontalAlignment.Right
-                    };
-                    DockPanel.SetDock(pin, Dock.Right);
-                    topRow.Children.Add(pin);
-                }
-                sp.Children.Add(topRow);
+                var innerGrid = new Grid();
 
-                sp.Children.Add(new TextBlock
+                // Camada 1: Capa (Ludoteca/Loja) ou Ícone (.exe)
+                var coverBmp = LoadImageCached(game.CoverImagePath, 260);
+                if (coverBmp != null)
+                {
+                    innerGrid.Children.Add(new Image
+                    {
+                        Source = coverBmp,
+                        Stretch = Stretch.UniformToFill,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+                else
+                {
+                    var fallbackPanel = new StackPanel
+                    {
+                        VerticalAlignment = VerticalAlignment.Center,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Margin = new Thickness(0, 0, 0, 36)
+                    };
+                    var iconBmp = LoadImageCached(game.IconImagePath, 96);
+                    if (iconBmp != null)
+                    {
+                        fallbackPanel.Children.Add(new Image
+                        {
+                            Source = iconBmp,
+                            Width = 52,
+                            Height = 52,
+                            Stretch = Stretch.Uniform
+                        });
+                    }
+                    else
+                    {
+                        fallbackPanel.Children.Add(new TextBlock
+                        {
+                            Text = game.Name.Substring(0, 1).ToUpperInvariant(),
+                            FontSize = 36,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+                            HorizontalAlignment = HorizontalAlignment.Center
+                        });
+                    }
+                    innerGrid.Children.Add(fallbackPanel);
+                }
+
+                // Camada 2: Gradiente escuro inferior para leitura do título
+                innerGrid.Children.Add(new Border
+                {
+                    Background = new LinearGradientBrush(
+                        new GradientStopCollection
+                        {
+                            new GradientStop(Color.FromArgb(120, 0, 0, 0), 0.0),
+                            new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.25),
+                            new GradientStop(Color.FromArgb(40, 0, 0, 0), 0.55),
+                            new GradientStop(Color.FromArgb(235, 9, 13, 19), 1.0)
+                        },
+                        new Point(0.5, 0.0),
+                        new Point(0.5, 1.0))
+                });
+
+                // Camada 3: Badges superiores
+                var topRow = new DockPanel
+                {
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(8, 8, 8, 0)
+                };
+                var storePill = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(215, 13, 17, 23)),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Child = new TextBlock
+                    {
+                        Text = game.StoreBadge,
+                        FontSize = 9,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = GetStoreColor(game.Store)
+                    }
+                };
+                topRow.Children.Add(storePill);
+
+                string rightTag = game.IsPinned ? "FIXADO" : (game.ArtworkSource == "Ludoteca" ? "LUDOTECA" : string.Empty);
+                if (!string.IsNullOrEmpty(rightTag))
+                {
+                    var tagPill = new Border
+                    {
+                        Background = new SolidColorBrush(Color.FromArgb(215, 13, 17, 23)),
+                        CornerRadius = new CornerRadius(5),
+                        Padding = new Thickness(5, 2, 5, 2),
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Child = new TextBlock
+                        {
+                            Text = rightTag,
+                            FontSize = 8.5,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = game.IsPinned
+                                ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
+                                : new SolidColorBrush(Color.FromRgb(56, 189, 248))
+                        }
+                    };
+                    DockPanel.SetDock(tagPill, Dock.Right);
+                    topRow.Children.Add(tagPill);
+                }
+                innerGrid.Children.Add(topRow);
+
+                // Camada 4: Título inferior
+                innerGrid.Children.Add(new TextBlock
                 {
                     Text = game.Name,
-                    FontSize = 13,
+                    FontSize = 12.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap
+                    Foreground = Brushes.White,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(9, 0, 9, 9),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = 36,
+                    TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
-                card.Child = sp;
+                card.Child = innerGrid;
                 LibraryWrapPanel.Children.Add(card);
+                _libraryCardBorders.Add(card);
+            }
+
+            if (!_focusInSlots && _selectedGameIndex >= 0 && _selectedGameIndex < _libraryCardBorders.Count)
+            {
+                _libraryCardBorders[_selectedGameIndex].BringIntoView();
             }
         }
 
@@ -413,10 +539,11 @@ namespace PcQuickResume.UI
             "ubisoft" => new SolidColorBrush(Color.FromRgb(56, 189, 248)),
             "ea" => new SolidColorBrush(Color.FromRgb(251, 146, 60)),
             "battle.net" => new SolidColorBrush(Color.FromRgb(59, 130, 246)),
+            "amazon" => new SolidColorBrush(Color.FromRgb(251, 191, 36)),
             _ => new SolidColorBrush(Color.FromRgb(148, 163, 184))
         };
 
-        private static BitmapImage? LoadThumbnail(string path)
+        private static BitmapImage? LoadImageCached(string path, int decodeWidth)
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
                 return null;
@@ -426,6 +553,7 @@ namespace PcQuickResume.UI
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = decodeWidth;
                 bmp.UriSource = new Uri(path, UriKind.Absolute);
                 bmp.EndInit();
                 bmp.Freeze();
@@ -462,7 +590,7 @@ namespace PcQuickResume.UI
             }
         }
 
-        // Navegação pelo controle (XInput)
+        // Navegação pelo controle (XInput + DS4/Switch WinMM)
         public void HandleGamepadDirection(GamepadDirection dir)
         {
             if (_focusInSlots)
@@ -489,7 +617,7 @@ namespace PcQuickResume.UI
             }
             else
             {
-                int cols = Math.Max(1, (int)(LibraryWrapPanel.ActualWidth / 240));
+                int cols = Math.Max(1, (int)(LibraryWrapPanel.ActualWidth / 188));
                 switch (dir)
                 {
                     case GamepadDirection.Left:
@@ -601,6 +729,40 @@ namespace PcQuickResume.UI
             ReloadLibrary();
             StatusText.Text = $"'{active.WindowTitle}' fixado na biblioteca!";
         }
+
+        private void OnOptionsChanged(object sender, RoutedEventArgs e)
+        {
+            if (_initializingOptions)
+                return;
+
+            _settings.HideSteamUtilities = HideUtilitiesCheck.IsChecked == true;
+            _settings.SwapConfirmCancelButtons = SwapButtonsCheck.IsChecked == true;
+            _settings.Save();
+            SwapButtonsChanged?.Invoke(_settings.SwapConfirmCancelButtons);
+            ApplyLibraryFilter();
+        }
+
+        private void OnAddFolderClick(object sender, RoutedEventArgs e)
+        {
+            using var dialog = new System.Windows.Forms.FolderBrowserDialog
+            {
+                Description = "Selecione uma pasta contendo jogos avulsos, recompilados ou abandonware",
+                UseDescriptionForTitle = true
+            };
+
+            if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.SelectedPath))
+            {
+                if (!_settings.CustomGameFolders.Contains(dialog.SelectedPath, StringComparer.OrdinalIgnoreCase))
+                {
+                    _settings.CustomGameFolders.Add(dialog.SelectedPath);
+                    _settings.Save();
+                }
+                ReloadLibrary();
+                StatusText.Text = $"Pasta adicionada! Biblioteca: {_allGames.Count} jogo(s).";
+            }
+        }
+
+        private void OnElevateClick(object sender, RoutedEventArgs e) => ElevateRequested?.Invoke();
 
         private void OnDisconnectRdpClick(object sender, RoutedEventArgs e)
         {
