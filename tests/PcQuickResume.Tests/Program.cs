@@ -1,0 +1,273 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using PcQuickResume.Models;
+using PcQuickResume.Services;
+
+namespace PcQuickResume.Tests
+{
+    internal static class Program
+    {
+        private static int _passed;
+        private static int _failed;
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            if (args.Contains("--dummy-window"))
+            {
+                return RunDummyWindowChild();
+            }
+
+            Console.WriteLine("=== PcQuickResume Test Suite ===");
+
+            RunTest("ParseSteamLibraryFolders & ParseSteamAcf", TestSteamParsers);
+            RunTest("ParseEpicManifestJson", TestEpicParser);
+            RunTest("ParseXboxGameConfigXml", TestXboxParser);
+            RunTest("StoreGameScanner.ScanAll smoke test", TestScannerSmoke);
+            RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
+
+            Console.WriteLine();
+            Console.WriteLine($"Resultado: {_passed} passou(ram), {_failed} falhou(ram).");
+            return _failed == 0 ? 0 : 1;
+        }
+
+        private static int RunDummyWindowChild()
+        {
+            var app = new System.Windows.Application();
+            var win = new Window
+            {
+                Title = "PcQuickResume Dummy Game",
+                Width = 320,
+                Height = 200,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -500,
+                Top = -500,
+                ShowActivated = false,
+                ShowInTaskbar = false
+            };
+
+            // Aloca ~24 MB para validar redução real de Working Set com EmptyWorkingSet.
+            byte[] buffer = new byte[24 * 1024 * 1024];
+            for (int i = 0; i < buffer.Length; i += 4096)
+                buffer[i] = 42;
+
+            win.Tag = buffer;
+            win.Show();
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(win).EnsureHandle();
+            Console.WriteLine($"HWND:{hwnd.ToInt64()}");
+            Console.Out.Flush();
+            app.Run(win);
+            return 0;
+        }
+
+        private static void RunTest(string name, Action testAction)
+        {
+            try
+            {
+                testAction();
+                _passed++;
+                Console.WriteLine($"[PASS] {name}");
+            }
+            catch (Exception ex)
+            {
+                _failed++;
+                Console.WriteLine($"[FAIL] {name}: {ex.Message}");
+            }
+        }
+
+        private static void Assert(bool condition, string message)
+        {
+            if (!condition)
+                throw new InvalidOperationException(message);
+        }
+
+        private static void TestSteamParsers()
+        {
+            const string vdf = @"
+""libraryfolders""
+{
+    ""0""
+    {
+        ""path"" ""C:\\Program Files (x86)\\Steam""
+    }
+    ""1""
+    {
+        ""path"" ""E:\\SteamLibrary""
+    }
+}";
+            var paths = StoreGameScanner.ParseSteamLibraryFolders(vdf);
+            Assert(paths.Count == 2, $"Esperava 2 caminhos, obteve {paths.Count}");
+            Assert(paths[1] == @"E:\SteamLibrary", $"Caminho inesperado: {paths[1]}");
+
+            const string acf = @"
+""AppState""
+{
+    ""appid"" ""1086940""
+    ""name"" ""Baldur's Gate 3""
+    ""installdir"" ""Baldurs Gate 3""
+}";
+            var game = StoreGameScanner.ParseSteamAcf(acf, @"E:\SteamLibrary\steamapps");
+            Assert(game != null, "ParseSteamAcf retornou null");
+            Assert(game!.Name == "Baldur's Gate 3", $"Nome inesperado: {game.Name}");
+            Assert(game.LaunchTarget == "steam://rungameid/1086940", $"LaunchTarget inesperado: {game.LaunchTarget}");
+
+            const string redistAcf = @"
+""AppState""
+{
+    ""appid"" ""228980""
+    ""name"" ""Steamworks Common Redistributables""
+}";
+            Assert(StoreGameScanner.ParseSteamAcf(redistAcf) == null, "Redistributable deveria ser ignorado");
+        }
+
+        private static void TestEpicParser()
+        {
+            const string json = @"{
+  ""DisplayName"": ""Alan Wake 2"",
+  ""LaunchExecutable"": ""AlanWake2.exe"",
+  ""InstallLocation"": ""E:\\EpicGames\\AlanWake2"",
+  ""CatalogNamespace"": ""ns1"",
+  ""CatalogItemId"": ""item1"",
+  ""AppName"": ""app1"",
+  ""bIsIncompleteInstall"": false
+}";
+            var game = StoreGameScanner.ParseEpicManifestJson(json);
+            Assert(game != null, "ParseEpicManifestJson retornou null");
+            Assert(game!.Store == "Epic", $"Loja inesperada: {game.Store}");
+            Assert(game.LaunchTarget.StartsWith("com.epicgames.launcher://apps/"), $"LaunchTarget inesperado: {game.LaunchTarget}");
+
+            const string incompleteJson = @"{
+  ""DisplayName"": ""Incompleto"",
+  ""LaunchExecutable"": ""Game.exe"",
+  ""bIsIncompleteInstall"": true
+}";
+            Assert(StoreGameScanner.ParseEpicManifestJson(incompleteJson) == null, "Jogo incompleto deveria ser ignorado");
+        }
+
+        private static void TestXboxParser()
+        {
+            const string xml = @"<?xml version=""1.0"" encoding=""utf-8""?>
+<Game configVersion=""1"">
+  <ShellVisuals DefaultDisplayName=""Clair Obscur: Expedition 33"" />
+  <ExecutableList>
+    <Executable Name=""Expedition33.exe"" />
+  </ExecutableList>
+</Game>";
+            var game = StoreGameScanner.ParseXboxGameConfigXml(xml, @"C:\XboxGames\Expedition33\Content");
+            Assert(game != null, "ParseXboxGameConfigXml retornou null");
+            Assert(game!.Store == "Xbox", $"Loja inesperada: {game.Store}");
+            Assert(game.Name == "Clair Obscur: Expedition 33", $"Nome inesperado: {game.Name}");
+        }
+
+        private static void TestScannerSmoke()
+        {
+            var scanner = new StoreGameScanner();
+            var settings = new AppSettings();
+            var games = scanner.ScanAll(settings);
+            Assert(games != null, "ScanAll retornou null");
+            Console.WriteLine($"       -> {games!.Count} jogo(s) detectado(s) localmente.");
+            foreach (var grp in games.GroupBy(g => g.Store).OrderBy(g => g.Key))
+            {
+                Console.WriteLine($"          {grp.Key}: {grp.Count()}");
+            }
+        }
+
+        private static async Task TestSuspendResumeCycle()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "PcQuickResumeTest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+
+            string selfExe = Environment.ProcessPath ?? throw new InvalidOperationException("ProcessPath indisponível");
+            var psi = new ProcessStartInfo
+            {
+                FileName = selfExe,
+                Arguments = "--dummy-window",
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = false
+            };
+
+            using var child = Process.Start(psi) ?? throw new InvalidOperationException("Falha ao iniciar processo filho");
+            try
+            {
+                // Aguarda janela estar criada e pronta.
+                IntPtr hwnd = IntPtr.Zero;
+                var waitStart = Stopwatch.StartNew();
+                while (hwnd == IntPtr.Zero && waitStart.ElapsedMilliseconds < 10000)
+                {
+                    if (child.StandardOutput.Peek() >= 0)
+                    {
+                        string? line = child.StandardOutput.ReadLine();
+                        if (line != null && line.StartsWith("HWND:") && long.TryParse(line.Substring(5), out long rawHwnd))
+                        {
+                            hwnd = new IntPtr(rawHwnd);
+                            break;
+                        }
+                    }
+                    child.Refresh();
+                    if (child.MainWindowHandle != IntPtr.Zero)
+                    {
+                        hwnd = child.MainWindowHandle;
+                        break;
+                    }
+                    Thread.Sleep(50);
+                }
+
+                Assert(hwnd != IntPtr.Zero, "Não foi possível obter HWND do processo filho.");
+
+                var settings = new AppSettings
+                {
+                    MaxSlots = 3,
+                    HideFromTaskbarWhenPaused = true,
+                    TrimRamToSsdOnPause = true
+                };
+                var manager = new QuickResumeManager(settings, tempDir);
+
+                var pauseRes = await manager.PauseWindowAsync(hwnd, forceIgnoreList: true, captureScreenshot: false);
+                Assert(pauseRes.Success && pauseRes.Slot != null, $"PauseWindowAsync falhou: {pauseRes.Message}");
+                Console.WriteLine($"       -> Pause OK: {pauseRes.Message}");
+
+                Assert(pauseRes.Slot!.RamAfterBytes < pauseRes.Slot.RamBeforeBytes,
+                    $"RAM deveria reduzir após EmptyWorkingSet (antes={pauseRes.Slot.RamBeforeBytes}, depois={pauseRes.Slot.RamAfterBytes})");
+
+                string persistedFile = Path.Combine(tempDir, "active-slots.json");
+                Assert(File.Exists(persistedFile), "active-slots.json não foi criado.");
+
+                // Testa recuperação anti-órfãos em nova instância do manager.
+                var manager2 = new QuickResumeManager(settings, tempDir);
+                Assert(manager2.Slots.Count == 1, $"Recuperação esperava 1 slot, obteve {manager2.Slots.Count}");
+                Assert(manager2.Slots[0].ProcessId == child.Id, "PID recuperado difere do processo filho.");
+
+                var resumeRes = await manager2.ResumeOrSwapSlotAsync(manager2.Slots[0].SlotNumber);
+                Assert(resumeRes.Success, $"ResumeOrSwapSlotAsync falhou: {resumeRes.Message}");
+                Assert(manager2.Slots.Count == 0, "Slot deveria estar vazio após retomada.");
+                Console.WriteLine($"       -> Resume OK: {resumeRes.Message}");
+            }
+            finally
+            {
+                try
+                {
+                    if (!child.HasExited)
+                        child.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                }
+
+                try
+                {
+                    if (Directory.Exists(tempDir))
+                        Directory.Delete(tempDir, recursive: true);
+                }
+                catch
+                {
+                }
+            }
+        }
+    }
+}

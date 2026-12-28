@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>PcQuickResume</AssemblyName>
+    <RootNamespace>PcQuickResume</RootNamespace>
+    <Version>0.1.0</Version>
+    <Description>Utilitário Windows estilo Quick Resume (até 3 jogos pausados) com biblioteca multi-lojas, suporte a Moonlight/Sunshine e proteção de sessão RDP.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PcQuickResume.Tests" />
+  </ItemGroup>
+
+</Project>
