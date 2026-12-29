@@ -4,6 +4,20 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.9.0-beta.2] - 2026-12-29
+
+### Corrigido
+
+- **Correções de controle (`GamepadInputService`)**: ignora dispositivos WinMM que não sejam Sony/Nintendo quando há controle XInput ativo (evitando leitura duplicada em 8BitDo/Gamesir/Logitech/Redragon), aplica gate de calibração central (`20000..45535`) nos analógicos WinMM e mapeia corretamente gamepads DirectInput comuns (`0x0079`, `0x046D`, `0x0810`, `0x2563`) com `bit 1 = A` e `bit 2 = B`.
+- **Escudo anti-eco do Steam Input Desktop Config**: ignora eventos fantasmas de teclado (`Esc`/`Enter`/`Space`/setas) e cliques no botão Fechar logo após input físico no controle (`450 ms`), além de debounce de `200 ms` ao abrir o overlay e edge guard de `240 ms` no gamepad.
+- **Foco inicial inteligente**: quando não há slots pausados, o foco inicial vai para o primeiro card da biblioteca com `Keyboard.ClearFocus()`.
+
+### Adicionado
+
+- **Testador de controle ao vivo** em `Opções` exibindo botões/analógicos em tempo real.
+- **Logs rotativos locais sanitizados** (`.\data\logs\restplay-YYYY-MM-DD.log`, retenção de 7 dias, máscara de usuário) e exportação em 1 clique de **diagnóstico sanitizado `.zip`** (em `Opções` e na bandeja).
+- **Integração Sentry zero-NuGet** (`SentryReporter` via Envelope API v7) com handlers globais de exceção, toggle de privacidade (`SendCrashReports`), DSN opcional (`SentryDsn` / `RESTPLAY_SENTRY_DSN`) e botão manual **Enviar ao Sentry**.
+
 ## [0.9.0-beta.1] - 2026-12-29
 
 ### Adicionado

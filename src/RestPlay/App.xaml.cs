@@ -76,6 +76,8 @@ namespace RestPlay
 
             _hasDebugPrivilege = NativeMethods.EnableDebugPrivilege();
             _settings = AppSettings.Load();
+            DiagnosticLogger.Initialize();
+            HookGlobalExceptionHandlers();
             Loc.SetLanguage(_settings.Language);
             Loc.LanguageChanged += () => Dispatcher.BeginInvoke(RebuildTrayMenu);
             _manager = new QuickResumeManager(_settings);
@@ -124,8 +126,10 @@ namespace RestPlay
             _gamepad.PrevTab += () => _overlay.HandleGamepadTab(-1);
             _gamepad.NextTab += () => _overlay.HandleGamepadTab(1);
             _gamepad.ControllerStatusChanged += label => Dispatcher.BeginInvoke(() => _overlay.SetControllerStatus(label));
+            _gamepad.DiagnosticTraceChanged += trace => Dispatcher.BeginInvoke(() => _overlay.UpdateLiveControllerTrace(trace));
             _gamepad.Start();
 
+            _overlay.SetControllerDumpProvider(() => _gamepad.BuildControllersDiagnosticJson());
             _overlay.SetControllerStatus(_gamepad.ActiveControllerLabel);
             _overlay.OverlayHidden += () => _gamepad.IsOverlayOpen = false;
             _overlay.SwapButtonsChanged += swap => _gamepad.SwapConfirmCancelButtons = swap;
@@ -213,6 +217,18 @@ namespace RestPlay
             {
                 string msg = _inputGuard.RestoreKeyboardAndCursor(unloadIntrusiveUsLayout: true);
                 _trayIcon?.ShowBalloonTip(2500, "RestPlay", msg, ToolTipIcon.Info);
+            });
+            menu.Items.Add(Loc.Pick("Exportar Diagnóstico (.zip)", "Export Diagnostic (.zip)"), null, (_, __) =>
+            {
+                try
+                {
+                    string zip = DiagnosticLogger.CreateDiagnosticZip(_settings, _gamepad.BuildControllersDiagnosticJson());
+                    System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{zip}\"");
+                }
+                catch (Exception ex)
+                {
+                    DiagnosticLogger.Error("Diagnostics", "Tray export failed.", ex);
+                }
             });
             if (!_hasDebugPrivilege)
             {
@@ -314,6 +330,59 @@ namespace RestPlay
                 _inputGuard.RestoreKeyboardAndCursor(unloadIntrusiveUsLayout: true);
             _overlay.PrepareAndShow();
             _gamepad.IsOverlayOpen = true;
+            _gamepad.NotifyOverlayOpened();
+        }
+
+        private void HookGlobalExceptionHandlers()
+        {
+            DispatcherUnhandledException += (_, args) =>
+            {
+                DiagnosticLogger.Error("Crash.Dispatcher", "Unhandled UI exception.", args.Exception);
+                _ = SentryReporter.CaptureAndSendAsync(
+                    _settings,
+                    args.Exception.Message,
+                    "fatal",
+                    args.Exception,
+                    "DispatcherUnhandledException",
+                    _gamepad?.BuildControllersDiagnosticJson());
+                args.Handled = true;
+            };
+
+            AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            {
+                var ex = args.ExceptionObject as Exception;
+                DiagnosticLogger.Error("Crash.AppDomain", $"Unhandled domain exception (IsTerminating={args.IsTerminating}).", ex);
+                if (ex != null)
+                {
+                    try
+                    {
+                        SentryReporter.CaptureAndSendAsync(
+                            _settings,
+                            ex.Message,
+                            "fatal",
+                            ex,
+                            $"AppDomain.UnhandledException (IsTerminating={args.IsTerminating})",
+                            _gamepad?.BuildControllersDiagnosticJson()).GetAwaiter().GetResult();
+                    }
+                    catch
+                    {
+                        // Best-effort only.
+                    }
+                }
+            };
+
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, args) =>
+            {
+                DiagnosticLogger.Error("Crash.Task", "Unobserved task exception.", args.Exception);
+                _ = SentryReporter.CaptureAndSendAsync(
+                    _settings,
+                    args.Exception.Message,
+                    "error",
+                    args.Exception,
+                    "TaskScheduler.UnobservedTaskException",
+                    _gamepad?.BuildControllersDiagnosticJson());
+                args.SetObserved();
+            };
         }
 
         private void HideOverlay()

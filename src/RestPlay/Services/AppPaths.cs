@@ -40,6 +40,7 @@ namespace RestPlay.Services
         public static string ThumbnailsDirectory => Path.Combine(DataDirectory, "thumbnails");
         public static string ShortcutsDirectory => Path.Combine(DataDirectory, "Shortcuts");
         public static string UpdatesDirectory => Path.Combine(DataDirectory, "updates");
+        public static string LogsDirectory => Path.Combine(DataDirectory, "logs");
 
         public static bool IsRunningInMsixContainer()
         {

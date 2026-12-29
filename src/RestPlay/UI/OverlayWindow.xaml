@@ -607,6 +607,33 @@
                                 </DockPanel>
                             </Border>
 
+                            <!-- Testador de Controle + Diagnósticos / Sentry -->
+                            <TextBlock x:Name="SettingsDiagHeaderText" Text="CONTROLE &amp; DIAGNÓSTICOS" FontSize="12" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,6" />
+                            <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="10,9" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock x:Name="ControllerLiveTraceText" Text="Pressione qualquer botão do controle para testar..." FontSize="12" FontFamily="Consolas" Foreground="#34D399" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                    <CheckBox x:Name="SendCrashReportsCheck" Content="Enviar relatórios de erro automaticamente (Sentry)" Style="{StaticResource ToggleCheckStyle}"
+                                              Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" Margin="0,0,0,6" />
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="Sentry DSN (opcional):" Foreground="#CBD5E1" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" DockPanel.Dock="Left" />
+                                        <Button Content="Salvar DSN" Style="{StaticResource ActionButtonStyle}" MinHeight="28" Padding="10,3" FontSize="11.5" DockPanel.Dock="Right" Click="OnSaveSentryDsnClick" />
+                                        <TextBox x:Name="SentryDsnBox" MinHeight="28" Padding="6,3" FontSize="11.5"
+                                                 Background="#0F172A" Foreground="White" BorderBrush="#475569" />
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock x:Name="DiagNoteLabelText" Text="Nota (opcional):" Foreground="#CBD5E1" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" DockPanel.Dock="Left" />
+                                        <TextBox x:Name="DiagnosticNoteBox" MinHeight="28" Padding="6,3" FontSize="11.5"
+                                                 Background="#0F172A" Foreground="White" BorderBrush="#475569" />
+                                    </DockPanel>
+                                    <WrapPanel>
+                                        <Button x:Name="SendSentryButton" Content="Enviar ao Sentry" Style="{StaticResource PrimaryButtonStyle}" MinHeight="30" Padding="10,4" FontSize="11.5" Margin="0,0,8,4" Click="OnSendSentryReportClick" />
+                                        <Button x:Name="ExportDiagZipButton" Content="Salvar diagnóstico (.zip)" Style="{StaticResource ActionButtonStyle}" MinHeight="30" Padding="10,4" FontSize="11.5" Margin="0,0,8,4" Click="OnExportDiagnosticZipClick" />
+                                        <Button x:Name="OpenLogsFolderButton" Content="Abrir pasta de logs" Style="{StaticResource ActionButtonStyle}" MinHeight="30" Padding="10,4" FontSize="11.5" Margin="0,0,8,4" Click="OnOpenLogsFolderClick" />
+                                    </WrapPanel>
+                                    <TextBlock x:Name="DiagnosticStatusText" Text="" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+
                             <!-- Pastas de jogos e emuladores -->
                             <DockPanel Margin="0,0,0,6">
                                 <TextBlock Text="PASTAS DE JOGOS E EMULADORES" FontSize="12" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" DockPanel.Dock="Left" />

@@ -42,6 +42,7 @@ namespace RestPlay.Tests
             RunTest("DevicePromptHelper auto-detection & dynamic glyphs", TestDevicePromptHelper);
             RunTest("LocalizationService live switch (pt-BR / en-US) & MSIX readiness", TestLocalizationAndStoreReadiness);
             RunTest("Unlimited slots, commit memory info & library view modes", TestUnlimitedSlotsAndViewModes);
+            RunTest("Diagnostics logger, Sentry DSN/envelope & D-Input mapping", TestDiagnosticsSentryAndGamepadFixes);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -654,6 +655,39 @@ namespace RestPlay.Tests
                 {
                 }
             }
+        }
+
+        private static void TestDiagnosticsSentryAndGamepadFixes()
+        {
+            // 1. Mapeamento DirectInput comum (ex.: DragonRise / Logitech 0x046D)
+            var dInput = GamepadInputService.MapWinMmButtons(0x046D, (1u << 1) | (1u << 2) | (1u << 8) | (1u << 9), RestPlay.Interop.NativeMethods.JOY_POVCENTERED);
+            Assert(dInput.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.A), "D-Input bit 1 deveria mapear para A");
+            Assert(dInput.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.B), "D-Input bit 2 deveria mapear para B");
+            Assert(dInput.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.Back), "D-Input bit 8 deveria mapear para Back");
+            Assert(dInput.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.Start), "D-Input bit 9 deveria mapear para Start");
+
+            // 2. Sanitização de nome de usuário e Sentry DSN / Envelope
+            string sample = $@"C:\Users\{Environment.UserName}\Documents\game.exe";
+            string sanitized = DiagnosticLogger.Sanitize(sample);
+            Assert(!sanitized.Contains(Environment.UserName, StringComparison.OrdinalIgnoreCase), "Sanitize deve mascarar o usuário");
+            Assert(sanitized.Contains("<USER>"), "Sanitize deve inserir <USER>");
+
+            bool parsedOk = SentryReporter.TryParseDsn("https://abc123@o123456.ingest.sentry.io/7890", out var parsed);
+            Assert(parsedOk && parsed != null, "TryParseDsn deveria aceitar DSN válida");
+            Assert(parsed!.EnvelopeEndpoint == "https://o123456.ingest.sentry.io/api/7890/envelope/", $"Endpoint inesperado: {parsed.EnvelopeEndpoint}");
+            Assert(!SentryReporter.TryParseDsn("not-a-dsn", out _), "TryParseDsn deve rejeitar DSN inválida");
+
+            byte[] envelope = SentryReporter.BuildSentryEnvelopeBytes(
+                parsed,
+                "Test event",
+                "info",
+                null,
+                "sample log line",
+                "note",
+                "{}",
+                out string eventId);
+            string envText = System.Text.Encoding.UTF8.GetString(envelope);
+            Assert(!string.IsNullOrWhiteSpace(eventId) && envText.Contains("restplay-diagnostic.log"), "Envelope Sentry deve incluir attachment");
         }
     }
 }

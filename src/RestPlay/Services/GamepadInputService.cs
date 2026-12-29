@@ -60,10 +60,14 @@ namespace RestPlay.Services
         private GamepadDirection? _heldDirection;
         private readonly Stopwatch _dirRepeatStopwatch = new Stopwatch();
         private string _activeControllerLabel = "Sem controle";
+        private readonly HashSet<uint> _winMmCalibratedIds = new HashSet<uint>();
+        private static long _lastPhysicalInputTick;
+        private long _overlayOpenedTick;
 
         public bool IsOverlayOpen { get; set; }
         public bool SwapConfirmCancelButtons { get; set; }
         public string ActiveControllerLabel => _activeControllerLabel;
+        public string LastTraceSummary { get; private set; } = string.Empty;
 
         public event Action? ToggleOverlayRequested;
         public event Action? QuickPauseRequested;
@@ -76,6 +80,28 @@ namespace RestPlay.Services
         public event Action? PrevTab;
         public event Action? NextTab;
         public event Action<string>? ControllerStatusChanged;
+        public event Action<string>? DiagnosticTraceChanged;
+
+        public static void MarkPhysicalInput()
+        {
+            System.Threading.Interlocked.Exchange(ref _lastPhysicalInputTick, Environment.TickCount64);
+        }
+
+        public static bool HasRecentPhysicalInput(int windowMs = 450)
+        {
+            long last = System.Threading.Interlocked.Read(ref _lastPhysicalInputTick);
+            if (last == 0)
+                return false;
+            return (Environment.TickCount64 - last) <= windowMs;
+        }
+
+        public void NotifyOverlayOpened()
+        {
+            _overlayOpenedTick = Environment.TickCount64;
+            _heldDirection = null;
+            _dirRepeatStopwatch.Reset();
+            DiagnosticLogger.Info("Gamepad", "Overlay opened (240ms edge guard armed).");
+        }
 
         private struct UnifiedPadState
         {
@@ -222,7 +248,20 @@ namespace RestPlay.Services
             }
 
             ushort rawButtons = (ushort)buttons;
+            bool hasStickMotion = Math.Abs(pad.ThumbLX) > StickDeadzone || Math.Abs(pad.ThumbLY) > StickDeadzone;
+            if (rawButtons != 0 || hasStickMotion)
+            {
+                MarkPhysicalInput();
+            }
+
             if (!IsOverlayOpen)
+            {
+                _prevButtons = rawButtons;
+                _heldDirection = null;
+                return;
+            }
+
+            if ((Environment.TickCount64 - _overlayOpenedTick) < 240)
             {
                 _prevButtons = rawButtons;
                 _heldDirection = null;
@@ -231,6 +270,14 @@ namespace RestPlay.Services
 
             ushort pressedEdge = (ushort)(rawButtons & ~_prevButtons);
             _prevButtons = rawButtons;
+
+            if (pressedEdge != 0)
+            {
+                string trace = $"{pad.DeviceName} | btn={((NativeMethods.XInputButtons)pressedEdge)} | LX={pad.ThumbLX} LY={pad.ThumbLY}";
+                LastTraceSummary = trace;
+                DiagnosticTraceChanged?.Invoke(trace);
+                DiagnosticLogger.Info("Gamepad", trace);
+            }
 
             bool pressedA = (pressedEdge & (ushort)NativeMethods.XInputButtons.A) != 0;
             bool pressedB = (pressedEdge & (ushort)NativeMethods.XInputButtons.B) != 0;
@@ -309,8 +356,9 @@ namespace RestPlay.Services
             uint cbSize = (uint)Marshal.SizeOf<NativeMethods.JOYINFOEX>();
             foreach (var (id, caps) in _winMmPads)
             {
-                // Se já lemos o controle Xbox via XInput, evita leitura duplicada do mesmo dispositivo.
-                if (hasXInput && caps.wMid == 0x045E)
+                // Se já lemos um controle XInput ativo, ignora WinMM que não seja Sony/Nintendo
+                // para evitar leitura duplicada (ex.: 8BitDo, Gamesir, Logitech, Redragon).
+                if (hasXInput && caps.wMid != 0x054C && caps.wMid != 0x057E)
                     continue;
 
                 var info = new NativeMethods.JOYINFOEX
@@ -323,8 +371,20 @@ namespace RestPlay.Services
                     continue;
 
                 var mappedButtons = MapWinMmButtons(caps.wMid, info.dwButtons, info.dwPOV);
-                short lx = (short)Math.Clamp((int)info.dwXpos - 32768, -32767, 32767);
-                short ly = (short)Math.Clamp(32767 - (int)info.dwYpos, -32767, 32767);
+
+                // Gate analógico até observar uma leitura próxima ao centro (20000..45535).
+                bool isCentered = info.dwXpos >= 20000 && info.dwXpos <= 45535 &&
+                                  info.dwYpos >= 20000 && info.dwYpos <= 45535;
+                if (isCentered)
+                    _winMmCalibratedIds.Add(id);
+
+                short lx = 0;
+                short ly = 0;
+                if (_winMmCalibratedIds.Contains(id))
+                {
+                    lx = (short)Math.Clamp((int)info.dwXpos - 32768, -32767, 32767);
+                    ly = (short)Math.Clamp(32767 - (int)info.dwYpos, -32767, 32767);
+                }
 
                 string label = caps.wMid switch
                 {
@@ -427,6 +487,20 @@ namespace RestPlay.Services
                 if ((dwButtons & (1u << 11)) != 0) result |= NativeMethods.XInputButtons.RightThumb;   // R3
                 if ((dwButtons & (1u << 12)) != 0) result |= NativeMethods.XInputButtons.Guide;        // Home
             }
+            else if (vendorId is 0x0079 or 0x046D or 0x0810 or 0x2563)
+            {
+                // Gamepads DirectInput comuns (DragonRise, Logitech, Twin USB, ShanWan)
+                if ((dwButtons & (1u << 0)) != 0) result |= NativeMethods.XInputButtons.X;
+                if ((dwButtons & (1u << 1)) != 0) result |= NativeMethods.XInputButtons.A;
+                if ((dwButtons & (1u << 2)) != 0) result |= NativeMethods.XInputButtons.B;
+                if ((dwButtons & (1u << 3)) != 0) result |= NativeMethods.XInputButtons.Y;
+                if ((dwButtons & (1u << 4)) != 0) result |= NativeMethods.XInputButtons.LeftShoulder;
+                if ((dwButtons & (1u << 5)) != 0) result |= NativeMethods.XInputButtons.RightShoulder;
+                if ((dwButtons & (1u << 8)) != 0) result |= NativeMethods.XInputButtons.Back;
+                if ((dwButtons & (1u << 9)) != 0) result |= NativeMethods.XInputButtons.Start;
+                if ((dwButtons & (1u << 10)) != 0) result |= NativeMethods.XInputButtons.LeftThumb;
+                if ((dwButtons & (1u << 11)) != 0) result |= NativeMethods.XInputButtons.RightThumb;
+            }
             else
             {
                 // Gamepad HID genérico
@@ -443,6 +517,42 @@ namespace RestPlay.Services
             }
 
             return result;
+        }
+
+        public string BuildControllersDiagnosticJson()
+        {
+            var xinputSlots = new List<object>();
+            for (uint i = 0; i < 4; i++)
+            {
+                bool connected = NativeMethods.XInputGetState(i, out var state) == 0;
+                xinputSlots.Add(new
+                {
+                    Slot = i,
+                    Connected = connected,
+                    Buttons = connected ? state.Gamepad.wButtons : 0,
+                    ThumbLX = connected ? state.Gamepad.sThumbLX : 0,
+                    ThumbLY = connected ? state.Gamepad.sThumbLY : 0
+                });
+            }
+
+            var winMmList = _winMmPads.Select(p => new
+            {
+                Id = p.Id,
+                Name = p.Caps.szPname ?? string.Empty,
+                VendorId = $"0x{p.Caps.wMid:X4}",
+                ProductId = $"0x{p.Caps.wPid:X4}",
+                NumButtons = p.Caps.wNumButtons,
+                Calibrated = _winMmCalibratedIds.Contains(p.Id)
+            }).ToList();
+
+            return System.Text.Json.JsonSerializer.Serialize(new
+            {
+                ActiveLabel = _activeControllerLabel,
+                LastTrace = LastTraceSummary,
+                SwapConfirmCancel = SwapConfirmCancelButtons,
+                XInput = xinputSlots,
+                WinMM = winMmList
+            }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
         }
 
         private static GamepadDirection? GetDirection(NativeMethods.XInputButtons buttons, short lx, short ly)

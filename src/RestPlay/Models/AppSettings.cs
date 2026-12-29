@@ -28,6 +28,8 @@ namespace RestPlay.Models
         public bool FetchCoversFromWeb { get; set; } = true;
         public string SteamGridDbApiKey { get; set; } = string.Empty;
         public bool CheckUpdatesOnStartup { get; set; } = true;
+        public bool SendCrashReports { get; set; } = true;
+        public string SentryDsn { get; set; } = string.Empty;
         public string LibrarySortMode { get; set; } = "Recent";
         public string LibraryViewMode { get; set; } = "Grid";
         public string ControlProfile { get; set; } = "Auto";
@@ -113,6 +115,7 @@ namespace RestPlay.Models
                         if (!loaded.IgnoredProcessNames.Contains("Antigravity", StringComparer.OrdinalIgnoreCase))
                             loaded.IgnoredProcessNames.Add("Antigravity");
                         loaded.SteamGridDbApiKey ??= string.Empty;
+                        loaded.SentryDsn ??= string.Empty;
                         if (string.IsNullOrWhiteSpace(loaded.LibrarySortMode))
                             loaded.LibrarySortMode = "Recent";
                         if (loaded.LibraryViewMode is not ("Grid" or "Compact" or "List"))

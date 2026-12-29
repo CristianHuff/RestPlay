@@ -12,7 +12,7 @@
     <AssemblyName>RestPlay</AssemblyName>
     <RootNamespace>RestPlay</RootNamespace>
     <Product>RestPlay</Product>
-    <Version>0.9.0-beta.1</Version>
+    <Version>0.9.0-beta.2</Version>
     <Authors>Cristian Huff</Authors>
     <Company>Cristian Huff</Company>
     <Copyright>Copyright © 2026 Cristian Huff (GPLv3)</Copyright>

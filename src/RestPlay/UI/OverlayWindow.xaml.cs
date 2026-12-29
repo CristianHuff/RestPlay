@@ -72,6 +72,18 @@ namespace RestPlay.UI
         private FrameworkElement? _popoverAnchor;
         private bool _isPopoverPinned;
 
+        // Diagnósticos & proteção contra eco Steam Input
+        private Func<string>? _controllerDumpProvider;
+        private long _overlayOpenedTick;
+
+        public void SetControllerDumpProvider(Func<string> provider) => _controllerDumpProvider = provider;
+
+        public void UpdateLiveControllerTrace(string trace)
+        {
+            if (ControllerLiveTraceText != null)
+                ControllerLiveTraceText.Text = string.IsNullOrWhiteSpace(trace) ? "—" : trace;
+        }
+
         public event Action? OverlayHidden;
         public event Action<List<InstalledGame>>? LibraryReloaded;
         public event Action<bool>? SwapButtonsChanged;
@@ -108,6 +120,8 @@ namespace RestPlay.UI
             AutoPauseRdpCheck.IsChecked = _settings.AutoPauseOnRdpConnect;
             FetchCoversWebCheck.IsChecked = _settings.FetchCoversFromWeb;
             CheckUpdatesStartupCheck.IsChecked = _settings.CheckUpdatesOnStartup;
+            SendCrashReportsCheck.IsChecked = _settings.SendCrashReports;
+            SentryDsnBox.Text = _settings.SentryDsn ?? string.Empty;
             SteamGridDbKeyBox.Text = _settings.SteamGridDbApiKey ?? string.Empty;
             UpdateSortButtonText();
             UpdateViewModeButtonText();
@@ -199,6 +213,13 @@ namespace RestPlay.UI
             AutoPauseRdpCheck.Content = Loc.Pick("Pausar jogo ao conectar via RDP", "Pause game on RDP connect");
             FetchCoversWebCheck.Content = Loc.Pick("Buscar capas na Web automaticamente", "Fetch cover art from Web automatically");
             CheckUpdatesStartupCheck.Content = Loc.Pick("Verificar atualizações ao iniciar", "Check for updates on startup");
+
+            SettingsDiagHeaderText.Text = Loc.Pick("CONTROLE & DIAGNÓSTICOS", "CONTROLLER & DIAGNOSTICS");
+            SendCrashReportsCheck.Content = Loc.Pick("Enviar relatórios de erro automaticamente (Sentry)", "Send crash reports automatically (Sentry)");
+            DiagNoteLabelText.Text = Loc.Pick("Nota (opcional):", "Note (optional):");
+            SendSentryButton.Content = Loc.Pick("Enviar ao Sentry", "Send to Sentry");
+            ExportDiagZipButton.Content = Loc.Pick("Salvar diagnóstico (.zip)", "Save diagnostic (.zip)");
+            OpenLogsFolderButton.Content = Loc.Pick("Abrir pasta de logs", "Open logs folder");
 
             AboutDescriptionText.Text = Loc.Pick(
                 "Utilitário leve e gratuito para Windows inspirado no modo descanso dos consoles (PS5 / Switch), criado para pausar jogos longos offline sem save livre e liberar recursos da máquina para multitarefa — com suporte a Sunshine/Moonlight e RDP.",
@@ -514,13 +535,22 @@ namespace RestPlay.UI
 
         public void PrepareAndShow()
         {
+            _overlayOpenedTick = Environment.TickCount64;
             RefreshSessionStatus();
             ApplyResponsiveLayout();
             UpdatePrompts();
             RefreshAll();
+            if (_manager.Slots.Count == 0 && _filteredGames.Count > 0)
+            {
+                _focusInSlots = false;
+                _selectedGameIndex = 0;
+                RenderSlots();
+                RenderLibraryCards();
+            }
             Show();
             Activate();
             Focus();
+            Keyboard.ClearFocus();
             ApplyResponsiveLayout();
             UpdatePrompts();
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
@@ -530,6 +560,9 @@ namespace RestPlay.UI
 
         public void HideOverlay()
         {
+            if ((Environment.TickCount64 - _overlayOpenedTick) < 200)
+                return;
+
             if (_isSlotConfirmOpen)
             {
                 CloseSlotConfirmModal();
@@ -2347,6 +2380,7 @@ namespace RestPlay.UI
             _settings.AutoPauseOnRdpConnect = AutoPauseRdpCheck.IsChecked == true;
             _settings.FetchCoversFromWeb = FetchCoversWebCheck.IsChecked == true;
             _settings.CheckUpdatesOnStartup = CheckUpdatesStartupCheck.IsChecked == true;
+            _settings.SendCrashReports = SendCrashReportsCheck.IsChecked == true;
             _settings.Save();
             SwapButtonsChanged?.Invoke(_settings.SwapConfirmCancelButtons);
             UpdatePrompts();
@@ -3214,7 +3248,76 @@ namespace RestPlay.UI
             RefreshAll(count > 0 ? $"{count} jogo(s) retomado(s)." : "Nenhum jogo estava pausado.");
         }
 
-        private void OnCloseClick(object sender, RoutedEventArgs e) => HideOverlay();
+        private void OnCloseClick(object sender, RoutedEventArgs e)
+        {
+            if (GamepadInputService.HasRecentPhysicalInput(450))
+                return;
+            HideOverlay();
+        }
+
+        private void OnSaveSentryDsnClick(object sender, RoutedEventArgs e)
+        {
+            _settings.SentryDsn = (SentryDsnBox.Text ?? string.Empty).Trim();
+            _settings.Save();
+            DiagnosticStatusText.Text = string.IsNullOrWhiteSpace(_settings.SentryDsn)
+                ? Loc.Pick("Sentry DSN removido.", "Sentry DSN cleared.")
+                : Loc.Pick("Sentry DSN salvo.", "Sentry DSN saved.");
+        }
+
+        private async void OnSendSentryReportClick(object sender, RoutedEventArgs e)
+        {
+            SendSentryButton.IsEnabled = false;
+            DiagnosticStatusText.Text = Loc.Pick("Enviando diagnóstico ao Sentry...", "Sending diagnostic report to Sentry...");
+            try
+            {
+                string dump = _controllerDumpProvider?.Invoke() ?? "{}";
+                var result = await SentryReporter.CaptureAndSendAsync(
+                    _settings,
+                    "Manual diagnostic report from RestPlay Settings",
+                    "info",
+                    exception: null,
+                    extraNote: DiagnosticNoteBox.Text,
+                    controllersJson: dump,
+                    bypassEnabledCheck: true);
+
+                DiagnosticStatusText.Text = result.Sent
+                    ? Loc.Format("Enviado ao Sentry! ID: {0}", "Sent to Sentry! ID: {0}", result.Message)
+                    : Loc.Format("Não enviado: {0}", "Not sent: {0}", result.Message);
+            }
+            finally
+            {
+                SendSentryButton.IsEnabled = true;
+            }
+        }
+
+        private void OnExportDiagnosticZipClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string dump = _controllerDumpProvider?.Invoke() ?? "{}";
+                string zip = DiagnosticLogger.CreateDiagnosticZip(_settings, dump);
+                DiagnosticStatusText.Text = Loc.Format("Diagnóstico salvo: {0}", "Diagnostic saved: {0}", Path.GetFileName(zip));
+                Process.Start("explorer.exe", $"/select,\"{zip}\"");
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLogger.Error("Diagnostics", "Export zip failed.", ex);
+                DiagnosticStatusText.Text = ex.Message;
+            }
+        }
+
+        private void OnOpenLogsFolderClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Directory.CreateDirectory(DiagnosticLogger.LogsDirectory);
+                Process.Start("explorer.exe", DiagnosticLogger.LogsDirectory);
+            }
+            catch (Exception ex)
+            {
+                DiagnosticStatusText.Text = ex.Message;
+            }
+        }
 
         private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => ApplyLibraryFilter();
 
@@ -3235,6 +3338,14 @@ namespace RestPlay.UI
 
         private void OnWindowKeyDown(object sender, KeyEventArgs e)
         {
+            // Escudo anti-eco Steam Input Desktop Config: ignora teclas fantasmas logo após input físico no controle.
+            if (GamepadInputService.HasRecentPhysicalInput(450) &&
+                e.Key is Key.Escape or Key.Enter or Key.Space or Key.Left or Key.Right or Key.Up or Key.Down)
+            {
+                e.Handled = true;
+                return;
+            }
+
             if (e.Key == Key.Escape)
             {
                 HideOverlay();
