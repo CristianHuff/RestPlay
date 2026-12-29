@@ -112,6 +112,8 @@ namespace PcQuickResume
                 SwapConfirmCancelButtons = _settings.SwapConfirmCancelButtons
             };
             _gamepad.ToggleOverlayRequested += ToggleOverlay;
+            _gamepad.QuickPauseRequested += async () => await QuickPauseActiveGameAsync(openOverlayAfterPause: true);
+            _gamepad.QuickResumeLastRequested += async () => await QuickResumeLastSlotAsync();
             _gamepad.NavigateDirection += dir => _overlay.HandleGamepadDirection(dir);
             _gamepad.ActionA += () => _overlay.HandleGamepadA();
             _gamepad.ActionB += HideOverlay;
@@ -290,15 +292,24 @@ namespace PcQuickResume
         private void HideOverlay()
         {
             _overlay.HideOverlay();
-            _gamepad.IsOverlayOpen = false;
+            if (!_overlay.IsVisible)
+                _gamepad.IsOverlayOpen = false;
         }
 
-        private async System.Threading.Tasks.Task QuickPauseActiveGameAsync()
+        private async System.Threading.Tasks.Task QuickPauseActiveGameAsync(bool openOverlayAfterPause = false)
         {
             var info = _manager.TrackForegroundWindow();
             if (info == null)
             {
-                _trayIcon?.ShowBalloonTip(2500, "PC Quick Resume", "Nenhum jogo ativo detectado para pausar.", ToolTipIcon.Info);
+                if (openOverlayAfterPause)
+                {
+                    ShowOverlay();
+                    _overlay.RefreshAll("Nenhum jogo ativo detectado para pausar.");
+                }
+                else
+                {
+                    _trayIcon?.ShowBalloonTip(2500, "PC Quick Resume", "Nenhum jogo ativo detectado para pausar.", ToolTipIcon.Info);
+                }
                 return;
             }
 
@@ -315,8 +326,41 @@ namespace PcQuickResume
                 fullMsg,
                 result.Success ? ToolTipIcon.Info : ToolTipIcon.Warning);
 
+            if (openOverlayAfterPause && result.Success && !_overlay.IsVisible)
+            {
+                ShowOverlay();
+            }
             if (_overlay.IsVisible)
                 _overlay.RefreshAll(fullMsg);
+        }
+
+        private async System.Threading.Tasks.Task QuickResumeLastSlotAsync()
+        {
+            var slot = _manager.Slots.OrderByDescending(s => s.PausedAtUtc).FirstOrDefault();
+            if (slot == null)
+            {
+                if (_overlay.IsVisible)
+                    _overlay.RefreshAll("Nenhum jogo pausado nos slots.");
+                else
+                {
+                    ShowOverlay();
+                    _overlay.RefreshAll("Nenhum jogo pausado nos slots para retomar.");
+                }
+                return;
+            }
+
+            IntPtr activeHwnd = _manager.TrackForegroundWindow()?.WindowHandle ?? IntPtr.Zero;
+            if (_overlay.IsVisible)
+                _overlay.ForceCloseOverlay();
+            _gamepad.IsOverlayOpen = false;
+
+            await OnBeforeGameResumedAsync(slot);
+            var result = await _manager.ResumeOrSwapSlotAsync(slot.SlotNumber, activeHwnd);
+            if (!result.Success)
+            {
+                ShowOverlay();
+                _overlay.RefreshAll(result.Message);
+            }
         }
 
         private string OnGamePaused(SuspendedSlot slot)

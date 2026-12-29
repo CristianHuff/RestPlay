@@ -9,7 +9,8 @@
         ShowInTaskbar="False"
         WindowState="Maximized"
         ResizeMode="NoResize"
-        KeyDown="OnWindowKeyDown">
+        KeyDown="OnWindowKeyDown"
+        SizeChanged="OnWindowSizeChanged">
 
     <Window.Resources>
         <Style x:Key="ActionButtonStyle" TargetType="Button">
@@ -17,7 +18,8 @@
             <Setter Property="Foreground" Value="#F3F4F6" />
             <Setter Property="BorderBrush" Value="#374151" />
             <Setter Property="BorderThickness" Value="1.5" />
-            <Setter Property="Padding" Value="14,8" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="MinHeight" Value="36" />
             <Setter Property="Margin" Value="6,0,0,0" />
             <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -52,182 +54,299 @@
             <Setter Property="Foreground" Value="White" />
         </Style>
 
-        <Style x:Key="ToggleCheckStyle" TargetType="CheckBox">
-            <Setter Property="Foreground" Value="#CBD5E1" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Margin" Value="0,0,12,0" />
+        <Style x:Key="PillButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#1E293B" />
+            <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="9,3" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Margin" Value="6,0,0,0" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#334155" />
+                                <Setter Property="BorderBrush" Value="#38BDF8" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ToggleCheckStyle" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,6,0,6" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Padding" Value="6,0,0,0" />
         </Style>
     </Window.Resources>
 
-    <Grid Margin="36,24,36,20">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <Grid Background="Transparent">
+        <Grid x:Name="MainRootGrid" MaxWidth="1840" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Margin="32,20,32,18">
+            <Grid.LayoutTransform>
+                <ScaleTransform x:Name="RootScaleTransform" ScaleX="1" ScaleY="1" />
+            </Grid.LayoutTransform>
 
-        <!-- Cabeçalho -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,14">
-            <StackPanel Orientation="Vertical" DockPanel.Dock="Left">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="PC QUICK RESUME" FontSize="26" FontWeight="Bold" Foreground="#F8FAFC" />
-                    <Border Margin="12,0,0,0" Padding="8,3" CornerRadius="6" Background="#1E293B" VerticalAlignment="Center">
-                        <TextBlock x:Name="SessionBadgeText" Text="Console" FontSize="12" Foreground="#38BDF8" FontWeight="SemiBold" />
-                    </Border>
-                    <Border Margin="8,0,0,0" Padding="8,3" CornerRadius="6" Background="#1E293B" VerticalAlignment="Center">
-                        <TextBlock x:Name="PrivilegeBadgeText" Text="Padrão" FontSize="12" Foreground="#FBBF24" FontWeight="SemiBold" />
-                    </Border>
-                    <Button x:Name="ElevateButton" Content="Elevar p/ Admin" Style="{StaticResource ActionButtonStyle}"
-                            Padding="10,3" FontSize="11" Margin="8,0,0,0" Visibility="Collapsed" Click="OnElevateClick" />
-                    <Border Margin="8,0,0,0" Padding="8,3" CornerRadius="6" Background="#1E293B" VerticalAlignment="Center">
-                        <TextBlock x:Name="ControllerBadgeText" Text="Sem controle" FontSize="12" Foreground="#94A3B8" FontWeight="SemiBold" />
-                    </Border>
-                </StackPanel>
-                <TextBlock x:Name="ActiveGameText" Text="Nenhum jogo em execução detectado" FontSize="14" Foreground="#94A3B8" Margin="0,4,0,0" />
-            </StackPanel>
-
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" DockPanel.Dock="Right">
-                <Button x:Name="PauseActiveButton" Content="[X] Pausar jogo atual" Style="{StaticResource PrimaryButtonStyle}" Click="OnPauseActiveClick" />
-                <Button x:Name="PinActiveButton" Content="Fixar na biblioteca" Style="{StaticResource ActionButtonStyle}" Click="OnPinActiveClick" />
-                <Button Content="Histórico de sessões" Style="{StaticResource ActionButtonStyle}" Click="OnOpenHistoryClick" />
-                <Button Content="Sair do RDP -> Moonlight" Style="{StaticResource ActionButtonStyle}" Click="OnDisconnectRdpClick" />
-                <Button Content="Hibernar PC (0W)" Style="{StaticResource ActionButtonStyle}" Click="OnHibernateClick" />
-                <Button Content="Retomar todos" Style="{StaticResource ActionButtonStyle}" Click="OnResumeAllClick" />
-                <Button Content="[B] Fechar" Style="{StaticResource ActionButtonStyle}" Click="OnCloseClick" />
-            </StackPanel>
-        </DockPanel>
-
-        <!-- Título Slots -->
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
-            <TextBlock Text="SLOTS DE QUICK RESUME" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" />
-            <TextBlock Text="  •  RAM despejada no SSD  •  [A] Retomar/Trocar   [Y] Encerrar" FontSize="12" Foreground="#64748B" VerticalAlignment="Center" />
-        </StackPanel>
-
-        <!-- Grade 3 Slots -->
-        <UniformGrid x:Name="SlotsGrid" Grid.Row="2" Columns="3" Margin="0,0,0,18" />
-
-        <!-- Biblioteca multi-lojas -->
-        <Grid Grid.Row="3">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                <StackPanel x:Name="StoreTabsPanel" Orientation="Horizontal" DockPanel.Dock="Left" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right" VerticalAlignment="Center">
-                    <TextBlock Text="[LB/RB] Loja   " FontSize="12" Foreground="#64748B" VerticalAlignment="Center" />
-                    <TextBox x:Name="SearchBox" Width="210" Padding="8,5" FontSize="13"
-                             Background="#161B22" Foreground="#F1F5F9" BorderBrush="#30363D"
-                             BorderThickness="1" TextChanged="OnSearchTextChanged"
-                             ToolTip="Filtrar jogos instalados" />
-                    <Button Content="Atualizar" Style="{StaticResource ActionButtonStyle}" Padding="10,5" Click="OnRescanLibraryClick" />
+            <!-- Cabeçalho responsivo em 2 colunas sem colisão -->
+            <Grid x:Name="HeaderGrid" Grid.Row="0" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Vertical" Margin="0,0,12,0" VerticalAlignment="Center">
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="AppTitleText" Text="PC QUICK RESUME" FontSize="26" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center" Margin="0,0,4,2" />
+                        <Border Margin="6,2,0,2" Padding="8,3" CornerRadius="6" Background="#1E293B" VerticalAlignment="Center">
+                            <TextBlock x:Name="SessionBadgeText" Text="Console" FontSize="11.5" Foreground="#38BDF8" FontWeight="SemiBold" />
+                        </Border>
+                        <Button x:Name="PrivilegeBadgeButton" Style="{StaticResource PillButtonStyle}" Margin="6,2,0,2" Click="OnPrivilegeBadgeClick">
+                            <TextBlock x:Name="PrivilegeBadgeText" Text="Padrão" FontSize="11.5" Foreground="#FBBF24" FontWeight="SemiBold" />
+                        </Button>
+                        <Border Margin="6,2,0,2" Padding="8,3" CornerRadius="6" Background="#1E293B" VerticalAlignment="Center">
+                            <TextBlock x:Name="ControllerBadgeText" Text="Sem controle" FontSize="11.5" Foreground="#94A3B8" FontWeight="SemiBold" />
+                        </Border>
+                        <Button x:Name="ProfileCycleButton" Content="Perfil: Switch (Auto)" Style="{StaticResource PillButtonStyle}"
+                                Foreground="#38BDF8" BorderBrush="#0284C7" Margin="6,2,0,2" Click="OnCycleProfileClick"
+                                ToolTip="Toque para alternar perfil de botões (Auto / Switch / Xbox / PlayStation / Teclado)" />
+                    </WrapPanel>
+                    <TextBlock x:Name="ActiveGameText" Text="Nenhum jogo em execução detectado" FontSize="13" Foreground="#94A3B8" Margin="0,4,0,0"
+                               TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-            </DockPanel>
 
-            <DockPanel Grid.Row="1" Margin="0,0,0,10">
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-                    <CheckBox x:Name="HideUtilitiesCheck" Content="Ocultar VR/Tools" Style="{StaticResource ToggleCheckStyle}"
-                              Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
-                    <CheckBox x:Name="SwapButtonsCheck" Content="Inverter A/B (layout Nintendo Switch)" Style="{StaticResource ToggleCheckStyle}"
-                              Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
-                    <CheckBox x:Name="CloseSteamCheck" Content="Fechar Steam ao pausar (parar horas)" Style="{StaticResource ToggleCheckStyle}"
-                              Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
-                    <CheckBox x:Name="AutoRestoreKeyboardCheck" Content="Proteger acentos/teclado" Style="{StaticResource ToggleCheckStyle}"
-                              Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="PauseActiveButton" Content="[Y ←] Pausar" Style="{StaticResource PrimaryButtonStyle}" Click="OnPauseActiveClick" />
+                    <Button x:Name="HistoryButton" Content="Histórico" Style="{StaticResource ActionButtonStyle}" Click="OnOpenHistoryClick" />
+                    <Button x:Name="SettingsButton" Content="⚙ Opções" Style="{StaticResource ActionButtonStyle}" Click="OnOpenSettingsClick" />
+                    <Button x:Name="HibernateButton" Content="Hibernar" Style="{StaticResource ActionButtonStyle}" Click="OnHibernateClick" />
+                    <Button x:Name="CloseOverlayButton" Content="[A →] Fechar" Style="{StaticResource ActionButtonStyle}" Click="OnCloseClick" />
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
-                    <Button Content="Restaurar acentos" Style="{StaticResource ActionButtonStyle}" Padding="10,4" FontSize="12" Click="OnRestoreKeyboardClick" />
-                    <Button x:Name="SortModeButton" Content="Ordenar: Recentes" Style="{StaticResource ActionButtonStyle}" Padding="10,4" FontSize="12" Click="OnCycleSortModeClick" />
-                    <Button Content="+ Pasta de jogos" Style="{StaticResource ActionButtonStyle}" Padding="10,4" FontSize="12" Click="OnAddFolderClick" />
-                </StackPanel>
-            </DockPanel>
+            </Grid>
 
-            <ScrollViewer x:Name="LibraryScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <WrapPanel x:Name="LibraryWrapPanel" Orientation="Horizontal" />
-            </ScrollViewer>
-        </Grid>
+            <!-- Título Slots -->
+            <Grid Grid.Row="1" Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="SlotsTitleText" Grid.Column="0" Text="SLOTS DE QUICK RESUME" FontSize="12" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                <TextBlock x:Name="SlotsHintText" Grid.Column="1" Text="RAM despejada no SSD  •  [B ↓] Retomar  •  [X ↑] Encerrar" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" />
+            </Grid>
 
-        <!-- Barra de status inferior -->
-        <Border Grid.Row="4" Margin="0,10,0,0" Padding="12,8" CornerRadius="8" Background="#161B22" BorderBrush="#30363D" BorderThickness="1">
-            <DockPanel>
-                <TextBlock x:Name="StatusText" Text="Pronto." FontSize="13" Foreground="#E2E8F0" DockPanel.Dock="Left" />
-                <TextBlock Text="Controle: L1 + R1 + Baixo (ou Select + R3 / Home)   •   Teclado: Ctrl + Shift + Q (ou Ctrl + F9)"
-                           FontSize="12" Foreground="#64748B" HorizontalAlignment="Right" DockPanel.Dock="Right" />
-            </DockPanel>
-        </Border>
+            <!-- Grade 3 Slots -->
+            <UniformGrid x:Name="SlotsGrid" Grid.Row="2" Columns="3" Margin="0,0,0,14" />
 
-        <!-- Modal: Histórico de Sessões -->
-        <Grid x:Name="SessionHistoryModal" Grid.RowSpan="5" Visibility="Collapsed"
-              Background="#D9090D13" Margin="-36,-24,-36,-20">
-            <Border Width="980" MaxHeight="680" CornerRadius="14"
-                    Background="#111827" BorderBrush="#38BDF8" BorderThickness="2"
-                    Padding="24,20" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <!-- Biblioteca multi-lojas -->
+            <Grid Grid.Row="3">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Barra única responsiva: abas roláveis por toque à esquerda + busca/ordem à direita -->
+                <Grid Grid.Row="0" Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Grid.Column="0" Margin="0,0,10,0">
+                        <TextBlock x:Name="ShoulderHintText" Text="[L/R]" FontSize="11" FontWeight="Bold" Foreground="#64748B"
+                                   VerticalAlignment="Center" Margin="0,0,6,0" DockPanel.Dock="Left" />
+                        <ScrollViewer x:Name="StoreTabsScrollViewer"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Disabled"
+                                      PanningMode="HorizontalOnly"
+                                      VerticalAlignment="Center">
+                            <StackPanel x:Name="StoreTabsPanel" Orientation="Horizontal" />
+                        </ScrollViewer>
+                    </DockPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBox x:Name="SearchBox" Width="190" MinHeight="34" Padding="8,5" FontSize="12.5"
+                                 VerticalContentAlignment="Center"
+                                 Background="#161B22" Foreground="#F1F5F9" BorderBrush="#30363D"
+                                 BorderThickness="1" TextChanged="OnSearchTextChanged"
+                                 ToolTip="Filtrar jogos instalados" />
+                        <Button x:Name="SortModeButton" Content="Recentes" Style="{StaticResource ActionButtonStyle}"
+                                MinHeight="34" Padding="10,5" FontSize="12" Click="OnCycleSortModeClick" />
+                        <Button Content="Atualizar" Style="{StaticResource ActionButtonStyle}"
+                                MinHeight="34" Padding="10,5" FontSize="12" Click="OnRescanLibraryClick" />
+                    </StackPanel>
+                </Grid>
+
+                <ScrollViewer x:Name="LibraryScrollViewer" Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              PanningMode="VerticalOnly">
+                    <WrapPanel x:Name="LibraryWrapPanel" Orientation="Horizontal" />
+                </ScrollViewer>
+            </Grid>
+
+            <!-- Barra de status inferior sem corte -->
+            <Border Grid.Row="4" Margin="0,10,0,0" Padding="12,7" CornerRadius="8" Background="#161B22" BorderBrush="#30363D" BorderThickness="1">
                 <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <!-- Topo do modal -->
-                    <DockPanel Grid.Row="0" Margin="0,0,0,12">
-                        <StackPanel DockPanel.Dock="Left">
-                            <TextBlock Text="HISTÓRICO DE SESSÕES" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC" />
-                            <TextBlock x:Name="HistorySummaryText" Text="0 sessões • Total: 0 min" FontSize="13" Foreground="#94A3B8" Margin="0,2,0,0" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <Button Content="+ Sessão manual" Style="{StaticResource ActionButtonStyle}" Click="OnToggleManualSessionClick" />
-                            <Button Content="Limpar testes (&lt; 5 min)" Style="{StaticResource ActionButtonStyle}" Click="OnDeleteShortSessionsClick" />
-                            <Button Content="[B / Esc] Voltar" Style="{StaticResource PrimaryButtonStyle}" Click="OnCloseHistoryClick" />
-                        </StackPanel>
-                    </DockPanel>
-
-                    <!-- Filtro por jogo -->
-                    <DockPanel Grid.Row="1" Margin="0,0,0,10">
-                        <TextBlock Text="Filtrar jogo:" Foreground="#CBD5E1" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0" />
-                        <ComboBox x:Name="HistoryGameFilterCombo" Width="340" Padding="6,4" FontSize="13"
-                                  SelectionChanged="OnHistoryFilterChanged" />
-                    </DockPanel>
-
-                    <!-- Painel expansível de sessão manual -->
-                    <Border x:Name="ManualSessionPanel" Grid.Row="2" Visibility="Collapsed"
-                            Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="8"
-                            Padding="12" Margin="0,0,0,10">
-                        <WrapPanel VerticalAlignment="Center">
-                            <TextBlock Text="Jogo:" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,6,0" />
-                            <ComboBox x:Name="ManualGameCombo" Width="260" Margin="0,0,12,0" Padding="4,3" />
-                            <TextBlock Text="Minutos:" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,6,0" />
-                            <TextBox x:Name="ManualMinutesBox" Width="70" Text="30" Padding="5,3" Margin="0,0,12,0"
-                                     Background="#0F172A" Foreground="White" BorderBrush="#475569" />
-                            <TextBlock Text="Nota:" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,6,0" />
-                            <TextBox x:Name="ManualNoteBox" Width="200" Padding="5,3" Margin="0,0,12,0"
-                                     Background="#0F172A" Foreground="White" BorderBrush="#475569" />
-                            <Button Content="Salvar sessão" Style="{StaticResource PrimaryButtonStyle}" Padding="10,4" FontSize="12" Click="OnSaveManualSessionClick" />
-                        </WrapPanel>
-                    </Border>
-
-                    <!-- Lista de sessões -->
-                    <ScrollViewer x:Name="HistoryScrollViewer" Grid.Row="3" VerticalScrollBarVisibility="Auto" MaxHeight="420">
-                        <StackPanel x:Name="HistoryListPanel" />
-                    </ScrollViewer>
-
-                    <!-- Rodapé do modal -->
-                    <DockPanel Grid.Row="4" Margin="0,12,0,0">
-                        <TextBlock x:Name="HistoryStatusText" Text="Edite minutos/nota ou exclua sessões de teste para manter o tempo total fiel."
-                                   FontSize="12" Foreground="#94A3B8" DockPanel.Dock="Left" />
-                        <TextBlock Text="Controle: ↑/↓ Selecionar   [Y] Excluir   [B] Voltar"
-                                   FontSize="12" Foreground="#64748B" HorizontalAlignment="Right" DockPanel.Dock="Right" />
-                    </DockPanel>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="StatusText" Grid.Column="0" Text="Pronto." FontSize="12.5" Foreground="#E2E8F0"
+                               TextTrimming="CharacterEllipsis" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="FooterHintsText" Grid.Column="1"
+                               Text="L+R+⬇ Menu  •  L+R+⬆ Fast Pause  •  L+R+➡ Último"
+                               FontSize="12" Foreground="#94A3B8" HorizontalAlignment="Right" VerticalAlignment="Center" />
                 </Grid>
             </Border>
+
+            <!-- Modal: Opções & Sistema -->
+            <Grid x:Name="SettingsModal" Grid.RowSpan="5" Visibility="Collapsed"
+                  Background="#D9090D13" Margin="-32,-20,-32,-18" MouseLeftButtonDown="OnSettingsBackdropClick">
+                <Border Width="820" MaxWidth="980" MaxHeight="650" CornerRadius="14"
+                        Background="#111827" BorderBrush="#38BDF8" BorderThickness="2"
+                        Padding="22,18" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        MouseLeftButtonDown="OnModalCardClick">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,14">
+                                <StackPanel DockPanel.Dock="Left">
+                                    <TextBlock Text="OPÇÕES E SISTEMA" FontSize="21" FontWeight="Bold" Foreground="#F8FAFC" />
+                                    <TextBlock Text="Configure o perfil de botões, preferências e ações rápidas do PC." FontSize="12.5" Foreground="#94A3B8" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <Button x:Name="CloseSettingsButton" Content="Voltar" Style="{StaticResource PrimaryButtonStyle}"
+                                        DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnCloseSettingsClick" />
+                            </DockPanel>
+
+                            <!-- Seletor de perfil -->
+                            <TextBlock Text="PERFIL DE CONTROLE / BOTÕES" FontSize="12" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,6" />
+                            <WrapPanel x:Name="ProfileButtonsPanel" Margin="0,0,0,12" />
+
+                            <!-- Guia de atalhos do perfil atual -->
+                            <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,14">
+                                <StackPanel>
+                                    <TextBlock Text="ATALHOS RÁPIDOS DO PERFIL ATIVO" FontSize="11.5" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="SettingsShortcutGuideText" FontSize="12.5" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Opções -->
+                            <TextBlock Text="PREFERÊNCIAS" FontSize="12" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4" />
+                            <UniformGrid Columns="2" Margin="0,0,0,14">
+                                <CheckBox x:Name="HideUtilitiesCheck" Content="Ocultar utilitários VR/Tools" Style="{StaticResource ToggleCheckStyle}"
+                                          Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
+                                <CheckBox x:Name="SwapButtonsCheck" Content="Inverter A↔B (confirmar no A direito)" Style="{StaticResource ToggleCheckStyle}"
+                                          Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
+                                <CheckBox x:Name="CloseSteamCheck" Content="Fechar Steam ao pausar (parar horas)" Style="{StaticResource ToggleCheckStyle}"
+                                          Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
+                                <CheckBox x:Name="AutoRestoreKeyboardCheck" Content="Proteger acentos e destravar mouse" Style="{StaticResource ToggleCheckStyle}"
+                                          Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
+                            </UniformGrid>
+
+                            <!-- Ações de sistema -->
+                            <TextBlock Text="AÇÕES DO SISTEMA" FontSize="12" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,8" />
+                            <WrapPanel>
+                                <Button x:Name="PinActiveButton" Content="Fixar jogo atual na biblioteca" Style="{StaticResource ActionButtonStyle}" Margin="0,0,8,8" Click="OnPinActiveClick" />
+                                <Button Content="+ Adicionar pasta de jogos" Style="{StaticResource ActionButtonStyle}" Margin="0,0,8,8" Click="OnAddFolderClick" />
+                                <Button Content="Restaurar acentos / teclado" Style="{StaticResource ActionButtonStyle}" Margin="0,0,8,8" Click="OnRestoreKeyboardClick" />
+                                <Button Content="Sair do RDP -> Moonlight" Style="{StaticResource ActionButtonStyle}" Margin="0,0,8,8" Click="OnDisconnectRdpClick" />
+                                <Button Content="Retomar todos os slots" Style="{StaticResource ActionButtonStyle}" Margin="0,0,8,8" Click="OnResumeAllClick" />
+                                <Button x:Name="SettingsElevateButton" Content="Elevar p/ Admin" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,8" Click="OnElevateClick" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+
+            <!-- Modal: Histórico de Sessões -->
+            <Grid x:Name="SessionHistoryModal" Grid.RowSpan="5" Visibility="Collapsed"
+                  Background="#D9090D13" Margin="-32,-20,-32,-18">
+                <Border Width="940" MaxWidth="1120" MaxHeight="650" CornerRadius="14"
+                        Background="#111827" BorderBrush="#38BDF8" BorderThickness="2"
+                        Padding="22,18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Topo do modal -->
+                        <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                            <StackPanel DockPanel.Dock="Left">
+                                <TextBlock Text="HISTÓRICO DE SESSÕES" FontSize="21" FontWeight="Bold" Foreground="#F8FAFC" />
+                                <TextBlock x:Name="HistorySummaryText" Text="0 sessões • Total: 0 min" FontSize="12.5" Foreground="#94A3B8" Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Button Content="+ Sessão manual" Style="{StaticResource ActionButtonStyle}" Click="OnToggleManualSessionClick" />
+                                <Button Content="Limpar testes (&lt; 5 min)" Style="{StaticResource ActionButtonStyle}" Click="OnDeleteShortSessionsClick" />
+                                <Button x:Name="CloseHistoryButton" Content="Voltar" Style="{StaticResource PrimaryButtonStyle}" Click="OnCloseHistoryClick" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Filtro por jogo -->
+                        <DockPanel Grid.Row="1" Margin="0,0,0,10">
+                            <TextBlock Text="Filtrar jogo:" Foreground="#CBD5E1" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <ComboBox x:Name="HistoryGameFilterCombo" Width="320" Padding="6,4" FontSize="13"
+                                      SelectionChanged="OnHistoryFilterChanged" />
+                        </DockPanel>
+
+                        <!-- Painel expansível de sessão manual -->
+                        <Border x:Name="ManualSessionPanel" Grid.Row="2" Visibility="Collapsed"
+                                Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="8"
+                                Padding="12" Margin="0,0,0,10">
+                            <WrapPanel VerticalAlignment="Center">
+                                <TextBlock Text="Jogo:" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <ComboBox x:Name="ManualGameCombo" Width="240" Margin="0,0,12,0" Padding="4,3" />
+                                <TextBlock Text="Minutos:" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBox x:Name="ManualMinutesBox" Width="70" Text="30" Padding="5,3" Margin="0,0,12,0"
+                                         Background="#0F172A" Foreground="White" BorderBrush="#475569" />
+                                <TextBlock Text="Nota:" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBox x:Name="ManualNoteBox" Width="180" Padding="5,3" Margin="0,0,12,0"
+                                         Background="#0F172A" Foreground="White" BorderBrush="#475569" />
+                                <Button Content="Salvar sessão" Style="{StaticResource PrimaryButtonStyle}" Padding="10,4" FontSize="12" Click="OnSaveManualSessionClick" />
+                            </WrapPanel>
+                        </Border>
+
+                        <!-- Lista de sessões -->
+                        <ScrollViewer x:Name="HistoryScrollViewer" Grid.Row="3" VerticalScrollBarVisibility="Auto"
+                                      PanningMode="VerticalOnly" MaxHeight="400">
+                            <StackPanel x:Name="HistoryListPanel" />
+                        </ScrollViewer>
+
+                        <!-- Rodapé do modal -->
+                        <DockPanel Grid.Row="4" Margin="0,12,0,0">
+                            <TextBlock x:Name="HistoryStatusText" Text="Edite minutos/nota ou exclua sessões de teste para manter o tempo total fiel."
+                                       FontSize="12" Foreground="#94A3B8" DockPanel.Dock="Left" />
+                            <TextBlock x:Name="HistoryFooterHintText" Text="↑/↓ Selecionar   •   Excluir   •   Voltar"
+                                       FontSize="12" Foreground="#64748B" HorizontalAlignment="Right" DockPanel.Dock="Right" />
+                        </DockPanel>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
     </Grid>
 </Window>

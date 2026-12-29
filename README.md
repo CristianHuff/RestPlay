@@ -12,8 +12,9 @@ Utilitário leve para Windows (C# / .NET 9, zero dependências externas) inspira
 - **Toggle `"Fechar Steam ao pausar (parar horas)"`**: encerra apenas `steam.exe`/`steamwebhelper.exe` (preservando o jogo congelado) quando nenhum outro jogo Steam está rodando e reabre a Steam automaticamente ao retomar o slot.
 - **Controle universal (`XInput` + `WinMM / DirectInput`) + teclado**:
   - Funciona tanto com controles Xbox (`XInput`) quanto com **DualShock 4 / Nintendo Switch emulado pelo Sunshine** (ignorando volantes/pedais de Sim Racing).
-  - Controle: segure **`L1 + R1 + Baixo`** (recomendado no Switch), **`Select + R3`**, **`L1 + R1 + Select`** ou o botão **`Home / PS`** para abrir/fechar o Overlay.
-  - Dentro do Overlay: `D-Pad/Analógico` navega (com rolagem automática), **`[A]`** retoma/abre, **`[B]`** fecha, **`[X]`** pausa o jogo atual, **`[Y]`** encerra um slot, **`[LB/RB]`** troca de loja. Há toggle **`Inverter A/B (layout Nintendo Switch)`** no topo da biblioteca.
+  - Controle: segure **`L + R + ⬇`** (abrir/fechar Menu Dash), **`L + R + ⬆`** (**Fast Pause** direto de dentro do jogo) ou **`L + R + ➡`** (**Fast Resume** do último slot pausado). Também aceita `Select + R3`, `L + R + Select` e botão **`Home / PS`**.
+  - **Perfis adaptativos de botões** (`Auto` detecta Switch em `720p`, PlayStation/DS4, Xbox ou Teclado) + **rolagem por toque/arrasto** nativa para o *Touch Mode* do Moonlight.
+  - Dentro do Overlay: `D-Pad/Analógico` navega (ou arraste o dedo), confirmar retoma/abre, cancelar fecha, pausar salva o jogo atual, encerrar fecha um slot, `[L/R]` troca de loja. Preferências e ações de sistema ficam no botão **`⚙ Opções`**.
   - Teclado (blindado via `GetAsyncKeyState` + `RegisterHotKey`, imune a `AltGr` e sequestro de jogos como *Wolfenstein*): **`Ctrl + Shift + Q`** ou **`Ctrl + F9`** (Overlay), **`Ctrl + Shift + P`** ou **`Ctrl + F10`** (pausa rápida), **`Ctrl + Alt + Shift + R`** (retomar todos em emergência).
 - **Proteção de acentos e cursor (`InputGuardService`)**: libera automaticamente o mouse preso (`ClipCursor`), restaura o layout com acentos (`US-International`) e remove o layout bruto `0x04090409` injetado por jogos *id Tech 5*.
 - **Blindagem para RDP (`Session Guard`)**:

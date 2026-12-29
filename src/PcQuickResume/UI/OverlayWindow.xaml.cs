@@ -32,7 +32,18 @@ namespace PcQuickResume.UI
         private int _selectedSlotIndex;
         private int _selectedGameIndex;
 
-        // Estado do modal Histórico de Sessões
+        // Responsividade e dispositivo
+        private bool _isCompactLayout;
+        private double _effectiveWidth = 1920;
+        private double _effectiveHeight = 1080;
+        private string _activeControllerLabel = "Sem controle";
+        private DevicePrompts _currentPrompts = DevicePromptHelper.GetPrompts(ControlProfileKind.Keyboard, false, true);
+
+        // Drag-to-scroll (Modo Toque Moonlight)
+        private bool _suppressTapFromDrag;
+
+        // Estado dos modais
+        private bool _isSettingsOpen;
         private bool _isHistoryOpen;
         private List<PlaySessionRecord> _historySessions = new List<PlaySessionRecord>();
         private readonly List<Border> _historyRowBorders = new List<Border>();
@@ -72,11 +83,16 @@ namespace PcQuickResume.UI
             UpdateSortButtonText();
             _initializingOptions = false;
 
+            // Rolagem por toque / arraste do dedo no Moonlight Touch Mode
+            AttachDragScroll(LibraryScrollViewer, Orientation.Vertical);
+            AttachDragScroll(StoreTabsScrollViewer, Orientation.Horizontal);
+            AttachDragScroll(HistoryScrollViewer, Orientation.Vertical);
+
             _manager.SlotsChanged += () => Dispatcher.BeginInvoke(() => RefreshAll());
             _playtime.PlaytimeChanged += () => Dispatcher.BeginInvoke(() =>
             {
                 _playtime.ApplyStatsToGames(_allGames);
-                if (IsVisible && !_isHistoryOpen)
+                if (IsVisible && !_isHistoryOpen && !_isSettingsOpen)
                 {
                     RenderSlots();
                     ApplyLibraryFilter();
@@ -87,34 +103,202 @@ namespace PcQuickResume.UI
                     RenderHistoryList();
                 }
             });
-            PrivilegeBadgeText.Text = _hasDebugPrivilege ? "Admin / SeDebug OK" : "Usuário padrão (Game Pass pode exigir Admin)";
-            PrivilegeBadgeText.Foreground = _hasDebugPrivilege
-                ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
-                : new SolidColorBrush(Color.FromRgb(251, 191, 36));
-            ElevateButton.Visibility = _hasDebugPrivilege ? Visibility.Collapsed : Visibility.Visible;
+
+            if (_hasDebugPrivilege)
+            {
+                PrivilegeBadgeText.Text = "Admin OK";
+                PrivilegeBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                PrivilegeBadgeButton.IsHitTestVisible = false;
+                SettingsElevateButton.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                PrivilegeBadgeText.Text = "Padrão • Elevar";
+                PrivilegeBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36));
+                PrivilegeBadgeButton.IsHitTestVisible = true;
+                SettingsElevateButton.Visibility = Visibility.Visible;
+            }
+
+            UpdatePrompts();
+        }
+
+        private void AttachDragScroll(ScrollViewer sv, Orientation orientation)
+        {
+            bool isDown = false;
+            bool isDragging = false;
+            Point startPoint = default;
+            double startOffset = 0;
+
+            sv.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                // Ignora cliques em controles de edição de texto
+                if (e.OriginalSource is TextBox)
+                    return;
+
+                isDown = true;
+                isDragging = false;
+                _suppressTapFromDrag = false;
+                startPoint = e.GetPosition(sv);
+                startOffset = orientation == Orientation.Vertical ? sv.VerticalOffset : sv.HorizontalOffset;
+            };
+
+            sv.PreviewMouseMove += (s, e) =>
+            {
+                if (!isDown || e.LeftButton != MouseButtonState.Pressed)
+                {
+                    isDown = false;
+                    return;
+                }
+
+                Point current = e.GetPosition(sv);
+                double delta = orientation == Orientation.Vertical
+                    ? current.Y - startPoint.Y
+                    : current.X - startPoint.X;
+
+                if (!isDragging && Math.Abs(delta) > 10)
+                {
+                    isDragging = true;
+                    _suppressTapFromDrag = true;
+                    sv.CaptureMouse();
+                }
+
+                if (isDragging)
+                {
+                    if (orientation == Orientation.Vertical)
+                        sv.ScrollToVerticalOffset(Math.Max(0, startOffset - delta));
+                    else
+                        sv.ScrollToHorizontalOffset(Math.Max(0, startOffset - delta));
+                }
+            };
+
+            sv.PreviewMouseLeftButtonUp += (s, e) =>
+            {
+                if (isDragging)
+                {
+                    sv.ReleaseMouseCapture();
+                    e.Handled = true;
+                    // Limpa o supressor no próximo tick do Dispatcher para evitar disparar MouseLeftButtonUp em cards filhos.
+                    Dispatcher.BeginInvoke(() => _suppressTapFromDrag = false);
+                }
+                isDown = false;
+                isDragging = false;
+            };
+
+            sv.LostMouseCapture += (_, __) =>
+            {
+                isDown = false;
+                isDragging = false;
+            };
+        }
+
+        private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            ApplyResponsiveLayout();
+            if (IsVisible)
+            {
+                UpdatePrompts();
+                RenderSlots();
+                RenderLibraryCards();
+            }
+        }
+
+        private void ApplyResponsiveLayout()
+        {
+            if (ActualWidth <= 0 || ActualHeight <= 0)
+                return;
+
+            // Escala proporcional para TVs 4K (mantém tamanho de fonte confortável de console).
+            double scale = ActualHeight > 1200 ? Math.Clamp(ActualHeight / 1080.0, 1.0, 2.15) : 1.0;
+            RootScaleTransform.ScaleX = scale;
+            RootScaleTransform.ScaleY = scale;
+
+            _effectiveWidth = ActualWidth / scale;
+            _effectiveHeight = ActualHeight / scale;
+            _isCompactLayout = _effectiveWidth < 1480 || _effectiveHeight < 840;
+
+            MainRootGrid.Margin = _isCompactLayout
+                ? new Thickness(16, 10, 16, 10)
+                : new Thickness(32, 20, 32, 18);
+
+            // Ajusta margens negativas dos modais para cobrir toda a área visível.
+            var modalNegMargin = _isCompactLayout
+                ? new Thickness(-16, -10, -16, -10)
+                : new Thickness(-32, -20, -32, -18);
+            SettingsModal.Margin = modalNegMargin;
+            SessionHistoryModal.Margin = modalNegMargin;
+
+            AppTitleText.FontSize = _isCompactLayout ? 20 : 26;
+            SearchBox.Width = _isCompactLayout ? 140 : 200;
+            SlotsGrid.Margin = _isCompactLayout
+                ? new Thickness(0, 0, 0, 10)
+                : new Thickness(0, 0, 0, 14);
+        }
+
+        private void UpdatePrompts()
+        {
+            bool isAuto = string.IsNullOrWhiteSpace(_settings.ControlProfile) ||
+                          string.Equals(_settings.ControlProfile, "Auto", StringComparison.OrdinalIgnoreCase);
+
+            ControlProfileKind effective = DevicePromptHelper.ResolveEffectiveProfile(
+                _settings.ControlProfile,
+                _activeControllerLabel,
+                _effectiveWidth,
+                _effectiveHeight);
+
+            _currentPrompts = DevicePromptHelper.GetPrompts(effective, _settings.SwapConfirmCancelButtons, isAuto);
+
+            ProfileCycleButton.Content = _currentPrompts.ProfileBadge;
+            PauseActiveButton.Content = $"{_currentPrompts.Pause} Pausar";
+            CloseOverlayButton.Content = $"{_currentPrompts.Cancel} Fechar";
+            ShoulderHintText.Text = _currentPrompts.Shoulders;
+            SlotsHintText.Text = _isCompactLayout
+                ? $"{_currentPrompts.Confirm} Retomar  •  {_currentPrompts.Kill} Encerrar"
+                : $"RAM despejada no SSD  •  {_currentPrompts.Confirm} Retomar  •  {_currentPrompts.Kill} Encerrar";
+            FooterHintsText.Text = _currentPrompts.FooterSummary;
+            CloseSettingsButton.Content = $"{_currentPrompts.Cancel} Voltar";
+            CloseHistoryButton.Content = $"{_currentPrompts.Cancel} Voltar";
+            HistoryFooterHintText.Text = $"↑/↓ Selecionar   •   {_currentPrompts.Kill} Excluir   •   {_currentPrompts.Cancel} Voltar";
+
+            SettingsShortcutGuideText.Text =
+                $"• Abrir / Fechar Menu Dash: {_currentPrompts.OpenDashCombo} (ou Ctrl+Shift+Q / Ctrl+F9)\n" +
+                $"• Fast Pause (pausar direto dentro do jogo): {_currentPrompts.FastPauseCombo} (ou Ctrl+Shift+P / Ctrl+F10)\n" +
+                $"• Fast Resume (retomar último slot pausado): {_currentPrompts.FastResumeCombo}\n" +
+                $"• No Menu: {_currentPrompts.Confirm} Confirmar/Retomar  •  {_currentPrompts.Cancel} Voltar  •  {_currentPrompts.Pause} Pausar  •  {_currentPrompts.Kill} Encerrar  •  {_currentPrompts.Shoulders} Lojas";
+
+            if (_isSettingsOpen)
+                RenderProfileButtons();
         }
 
         public void SetControllerStatus(string label)
         {
-            if (string.IsNullOrWhiteSpace(label) || string.Equals(label, "Sem controle", StringComparison.OrdinalIgnoreCase))
+            _activeControllerLabel = string.IsNullOrWhiteSpace(label) ? "Sem controle" : label;
+            if (string.Equals(_activeControllerLabel, "Sem controle", StringComparison.OrdinalIgnoreCase))
             {
                 ControllerBadgeText.Text = "Sem controle";
                 ControllerBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
             }
             else
             {
-                ControllerBadgeText.Text = $"Controle: {label}";
+                ControllerBadgeText.Text = _activeControllerLabel;
                 ControllerBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
             }
+
+            UpdatePrompts();
+            if (IsVisible)
+                RenderSlots();
         }
 
         public void PrepareAndShow()
         {
             RefreshSessionStatus();
+            ApplyResponsiveLayout();
+            UpdatePrompts();
             RefreshAll();
             Show();
             Activate();
             Focus();
+            ApplyResponsiveLayout();
+            UpdatePrompts();
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd != IntPtr.Zero)
                 NativeMethods.ForceForegroundWindow(hwnd);
@@ -122,11 +306,25 @@ namespace PcQuickResume.UI
 
         public void HideOverlay()
         {
+            if (_isSettingsOpen)
+            {
+                CloseSettingsModal();
+                return;
+            }
             if (_isHistoryOpen)
             {
                 CloseHistoryModal();
                 return;
             }
+            ForceCloseOverlay();
+        }
+
+        public void ForceCloseOverlay()
+        {
+            _isSettingsOpen = false;
+            _isHistoryOpen = false;
+            SettingsModal.Visibility = Visibility.Collapsed;
+            SessionHistoryModal.Visibility = Visibility.Collapsed;
             Hide();
             OverlayHidden?.Invoke();
         }
@@ -166,6 +364,7 @@ namespace PcQuickResume.UI
         {
             _playtime.ApplyStatsToGames(_allGames);
             UpdateLiveActiveGameHeader();
+            UpdatePrompts();
 
             RenderSlots();
             RenderStoreTabs();
@@ -178,6 +377,10 @@ namespace PcQuickResume.UI
         private void RenderSlots()
         {
             SlotsGrid.Children.Clear();
+            bool allEmpty = _manager.Slots.Count == 0;
+            bool compactEmptySlots = _isCompactLayout && allEmpty;
+            double thumbHeight = _isCompactLayout ? 82 : 108;
+            double emptyHeight = compactEmptySlots ? 66 : (_isCompactLayout ? 104 : 112);
 
             for (int i = 0; i < _settings.MaxSlots; i++)
             {
@@ -187,36 +390,40 @@ namespace PcQuickResume.UI
 
                 var cardBorder = new Border
                 {
-                    Margin = new Thickness(i == 0 ? 0 : 8, 0, i == _settings.MaxSlots - 1 ? 0 : 8, 0),
-                    CornerRadius = new CornerRadius(12),
+                    Margin = new Thickness(i == 0 ? 0 : 6, 0, i == _settings.MaxSlots - 1 ? 0 : 6, 0),
+                    CornerRadius = new CornerRadius(10),
                     Background = new SolidColorBrush(Color.FromRgb(22, 27, 34)),
                     BorderThickness = new Thickness(isFocused ? 3 : 1.5),
                     BorderBrush = isFocused
                         ? new SolidColorBrush(Color.FromRgb(56, 189, 248))
                         : new SolidColorBrush(Color.FromRgb(48, 54, 61)),
-                    Padding = new Thickness(12),
-                    MinHeight = 195,
-                    Cursor = slot != null ? Cursors.Hand : Cursors.Arrow
+                    Padding = _isCompactLayout ? new Thickness(10, 8, 10, 8) : new Thickness(12),
+                    MinHeight = compactEmptySlots ? 92 : (_isCompactLayout ? 148 : 188),
+                    Cursor = (slot != null || _manager.LastActiveGameWindow != null) ? Cursors.Hand : Cursors.Arrow
                 };
 
                 int capturedIndex = i;
                 int capturedSlotNum = slotNumber;
                 cardBorder.MouseLeftButtonUp += async (_, __) =>
                 {
+                    if (_suppressTapFromDrag)
+                        return;
                     _focusInSlots = true;
                     _selectedSlotIndex = capturedIndex;
                     if (slot != null)
                         await ResumeSlotAsync(capturedSlotNum);
+                    else if (_manager.LastActiveGameWindow != null)
+                        await PauseActiveAsync();
                     else
                         RenderSlots();
                 };
 
                 var content = new StackPanel();
-                var headerDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+                var headerDock = new DockPanel { Margin = new Thickness(0, 0, 0, compactEmptySlots ? 4 : 6) };
                 headerDock.Children.Add(new TextBlock
                 {
                     Text = $"SLOT {slotNumber}",
-                    FontSize = 12,
+                    FontSize = 11.5,
                     FontWeight = FontWeights.Bold,
                     Foreground = slot != null
                         ? new SolidColorBrush(Color.FromRgb(56, 189, 248))
@@ -227,7 +434,7 @@ namespace PcQuickResume.UI
                     var badge = new TextBlock
                     {
                         Text = slot.StoreName.ToUpperInvariant(),
-                        FontSize = 11,
+                        FontSize = 10.5,
                         FontWeight = FontWeights.Bold,
                         Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
                         HorizontalAlignment = HorizontalAlignment.Right
@@ -239,19 +446,23 @@ namespace PcQuickResume.UI
 
                 if (slot == null)
                 {
+                    string emptyText = _manager.LastActiveGameWindow != null
+                        ? $"Toque aqui ou {_currentPrompts.Pause} p/ pausar\nNo jogo: segure {_currentPrompts.FastPauseCombo}"
+                        : $"Slot disponível\nNo jogo: segure {_currentPrompts.FastPauseCombo}";
+
                     content.Children.Add(new Border
                     {
-                        Height = 110,
+                        Height = emptyHeight,
                         CornerRadius = new CornerRadius(8),
                         Background = new SolidColorBrush(Color.FromRgb(15, 20, 27)),
                         BorderBrush = new SolidColorBrush(Color.FromRgb(38, 46, 58)),
                         BorderThickness = new Thickness(1),
                         Child = new TextBlock
                         {
-                            Text = "Slot vazio\nPause um jogo com [X] ou Ctrl+Alt+P",
+                            Text = emptyText,
                             TextAlignment = TextAlignment.Center,
-                            Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
-                            FontSize = 12,
+                            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                            FontSize = _isCompactLayout ? 11.5 : 12,
                             VerticalAlignment = VerticalAlignment.Center,
                             HorizontalAlignment = HorizontalAlignment.Center
                         }
@@ -261,11 +472,11 @@ namespace PcQuickResume.UI
                 {
                     var thumbBox = new Border
                     {
-                        Height = 110,
+                        Height = thumbHeight,
                         CornerRadius = new CornerRadius(8),
                         Background = new SolidColorBrush(Color.FromRgb(15, 20, 27)),
                         ClipToBounds = true,
-                        Margin = new Thickness(0, 0, 0, 8)
+                        Margin = new Thickness(0, 0, 0, 6)
                     };
 
                     var bmp = LoadImageCached(slot.ThumbnailPath, 480);
@@ -283,7 +494,7 @@ namespace PcQuickResume.UI
                             Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
                             VerticalAlignment = VerticalAlignment.Center,
                             HorizontalAlignment = HorizontalAlignment.Center,
-                            Margin = new Thickness(12)
+                            Margin = new Thickness(10)
                         };
                     }
                     content.Children.Add(thumbBox);
@@ -291,30 +502,32 @@ namespace PcQuickResume.UI
                     content.Children.Add(new TextBlock
                     {
                         Text = slot.DisplayTitle,
-                        FontSize = 15,
+                        FontSize = _isCompactLayout ? 13.5 : 15,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = Brushes.White,
                         TextTrimming = TextTrimming.CharacterEllipsis
                     });
+
                     long playedSec = !string.IsNullOrWhiteSpace(slot.GameKey)
                         ? _playtime.GetTotalSecondsByKey(slot.GameKey)
                         : 0;
-                    string playedPart = playedSec > 0 ? $"Jogado: {PlaySessionRecord.FormatDuration(playedSec)}  •  " : string.Empty;
+                    string playedPart = playedSec > 0 ? $"Jogado {PlaySessionRecord.FormatDuration(playedSec)} • " : string.Empty;
                     content.Children.Add(new TextBlock
                     {
-                        Text = $"{playedPart}{slot.PausedDurationDisplay}  •  RAM: {slot.RamSavedDisplay}",
-                        FontSize = 11.5,
+                        Text = $"{playedPart}{slot.PausedDurationDisplay} • {slot.RamSavedDisplay}",
+                        FontSize = _isCompactLayout ? 10.5 : 11.5,
                         Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-                        Margin = new Thickness(0, 2, 0, 8),
+                        Margin = new Thickness(0, 2, 0, 6),
                         TextTrimming = TextTrimming.CharacterEllipsis
                     });
 
                     var btns = new StackPanel { Orientation = Orientation.Horizontal };
                     var resumeBtn = new Button
                     {
-                        Content = "[A] Retomar",
+                        Content = $"{_currentPrompts.Confirm} Retomar",
                         Style = (Style)FindResource("PrimaryButtonStyle"),
-                        Padding = new Thickness(10, 4, 10, 4),
+                        Padding = new Thickness(12, 5, 12, 5),
+                        MinHeight = 32,
                         Margin = new Thickness(0, 0, 6, 0),
                         FontSize = 12
                     };
@@ -326,9 +539,10 @@ namespace PcQuickResume.UI
 
                     var killBtn = new Button
                     {
-                        Content = "[Y] Encerrar",
+                        Content = $"{_currentPrompts.Kill} Encerrar",
                         Style = (Style)FindResource("ActionButtonStyle"),
-                        Padding = new Thickness(10, 4, 10, 4),
+                        Padding = new Thickness(12, 5, 12, 5),
+                        MinHeight = 32,
                         Margin = new Thickness(0),
                         FontSize = 12
                     };
@@ -362,8 +576,9 @@ namespace PcQuickResume.UI
                 {
                     Content = tab,
                     Margin = new Thickness(0, 0, 6, 0),
-                    Padding = new Thickness(11, 5, 11, 5),
-                    FontSize = 12,
+                    Padding = _isCompactLayout ? new Thickness(10, 5, 10, 5) : new Thickness(12, 6, 12, 6),
+                    MinHeight = 32,
+                    FontSize = _isCompactLayout ? 11.5 : 12,
                     FontWeight = selected ? FontWeights.Bold : FontWeights.Normal,
                     Background = selected
                         ? new SolidColorBrush(Color.FromRgb(2, 132, 199))
@@ -377,10 +592,13 @@ namespace PcQuickResume.UI
                 };
                 btn.Click += (_, __) =>
                 {
+                    if (_suppressTapFromDrag)
+                        return;
                     _selectedTabIndex = capturedIdx;
                     _selectedGameIndex = 0;
                     RenderStoreTabs();
                     ApplyLibraryFilter();
+                    btn.BringIntoView();
                 };
                 StoreTabsPanel.Children.Add(btn);
             }
@@ -435,13 +653,17 @@ namespace PcQuickResume.UI
             {
                 LibraryWrapPanel.Children.Add(new TextBlock
                 {
-                    Text = "Nenhum jogo encontrado neste filtro. Use '+ Pasta de jogos', fixe um jogo aberto ou adicione atalhos em %LOCALAPPDATA%\\PcQuickResume\\Shortcuts.",
+                    Text = "Nenhum jogo encontrado neste filtro. Use '⚙ Opções' para adicionar pastas ou fixar jogos abertos.",
                     Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                     FontSize = 13,
                     Margin = new Thickness(4, 16, 0, 0)
                 });
                 return;
             }
+
+            double cardW = _isCompactLayout ? 144 : 174;
+            double cardH = _isCompactLayout ? 194 : 234;
+            double cardMargin = _isCompactLayout ? 10 : 12;
 
             for (int i = 0; i < _filteredGames.Count; i++)
             {
@@ -451,9 +673,9 @@ namespace PcQuickResume.UI
 
                 var card = new Border
                 {
-                    Width = 176,
-                    Height = 236,
-                    Margin = new Thickness(0, 0, 12, 12),
+                    Width = cardW,
+                    Height = cardH,
+                    Margin = new Thickness(0, 0, cardMargin, cardMargin),
                     CornerRadius = new CornerRadius(10),
                     Background = new SolidColorBrush(Color.FromRgb(22, 27, 34)),
                     BorderThickness = new Thickness(isFocused ? 3 : 1),
@@ -466,6 +688,8 @@ namespace PcQuickResume.UI
 
                 card.MouseLeftButtonUp += (_, __) =>
                 {
+                    if (_suppressTapFromDrag)
+                        return;
                     _focusInSlots = false;
                     _selectedGameIndex = capturedIdx;
                     LaunchGameItem(game);
@@ -473,7 +697,6 @@ namespace PcQuickResume.UI
 
                 var innerGrid = new Grid();
 
-                // Camada 1: Capa (Ludoteca/Loja) ou Ícone (.exe)
                 var coverBmp = LoadImageCached(game.CoverImagePath, 260);
                 if (coverBmp != null)
                 {
@@ -491,7 +714,7 @@ namespace PcQuickResume.UI
                     {
                         VerticalAlignment = VerticalAlignment.Center,
                         HorizontalAlignment = HorizontalAlignment.Center,
-                        Margin = new Thickness(0, 0, 0, 36)
+                        Margin = new Thickness(0, 0, 0, 32)
                     };
                     var iconBmp = LoadImageCached(game.IconImagePath, 96);
                     if (iconBmp != null)
@@ -499,8 +722,8 @@ namespace PcQuickResume.UI
                         fallbackPanel.Children.Add(new Image
                         {
                             Source = iconBmp,
-                            Width = 52,
-                            Height = 52,
+                            Width = _isCompactLayout ? 44 : 52,
+                            Height = _isCompactLayout ? 44 : 52,
                             Stretch = Stretch.Uniform
                         });
                     }
@@ -509,7 +732,7 @@ namespace PcQuickResume.UI
                         fallbackPanel.Children.Add(new TextBlock
                         {
                             Text = game.Name.Substring(0, 1).ToUpperInvariant(),
-                            FontSize = 36,
+                            FontSize = 34,
                             FontWeight = FontWeights.Bold,
                             Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
                             HorizontalAlignment = HorizontalAlignment.Center
@@ -518,7 +741,6 @@ namespace PcQuickResume.UI
                     innerGrid.Children.Add(fallbackPanel);
                 }
 
-                // Camada 2: Gradiente escuro inferior para leitura do título
                 innerGrid.Children.Add(new Border
                 {
                     Background = new LinearGradientBrush(
@@ -533,21 +755,20 @@ namespace PcQuickResume.UI
                         new Point(0.5, 1.0))
                 });
 
-                // Camada 3: Badges superiores
                 var topRow = new DockPanel
                 {
                     VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(8, 8, 8, 0)
+                    Margin = new Thickness(7, 7, 7, 0)
                 };
                 var storePill = new Border
                 {
                     Background = new SolidColorBrush(Color.FromArgb(215, 13, 17, 23)),
                     CornerRadius = new CornerRadius(5),
-                    Padding = new Thickness(6, 2, 6, 2),
+                    Padding = new Thickness(5, 2, 5, 2),
                     Child = new TextBlock
                     {
                         Text = game.StoreBadge,
-                        FontSize = 9,
+                        FontSize = 8.5,
                         FontWeight = FontWeights.Bold,
                         Foreground = GetStoreColor(game.Store)
                     }
@@ -566,7 +787,7 @@ namespace PcQuickResume.UI
                         Child = new TextBlock
                         {
                             Text = rightTag,
-                            FontSize = 8.5,
+                            FontSize = 8,
                             FontWeight = FontWeights.Bold,
                             Foreground = game.IsPinned
                                 ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
@@ -578,18 +799,17 @@ namespace PcQuickResume.UI
                 }
                 innerGrid.Children.Add(topRow);
 
-                // Camada 4: Título inferior + badge de tempo jogado
                 var bottomStack = new StackPanel
                 {
                     VerticalAlignment = VerticalAlignment.Bottom,
-                    Margin = new Thickness(9, 0, 9, 9)
+                    Margin = new Thickness(8, 0, 8, 8)
                 };
                 if (!string.IsNullOrEmpty(game.PlaytimeBadge))
                 {
                     bottomStack.Children.Add(new TextBlock
                     {
                         Text = $"⏱ {game.PlaytimeBadge}",
-                        FontSize = 10.5,
+                        FontSize = 10,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
                         Margin = new Thickness(0, 0, 0, 2)
@@ -598,11 +818,11 @@ namespace PcQuickResume.UI
                 bottomStack.Children.Add(new TextBlock
                 {
                     Text = game.Name,
-                    FontSize = 12.5,
+                    FontSize = _isCompactLayout ? 11.5 : 12.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = Brushes.White,
                     TextWrapping = TextWrapping.Wrap,
-                    MaxHeight = 36,
+                    MaxHeight = 34,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
                 innerGrid.Children.Add(bottomStack);
@@ -657,7 +877,7 @@ namespace PcQuickResume.UI
         {
             IntPtr activeHwnd = _manager.LastActiveGameWindow?.WindowHandle ?? IntPtr.Zero;
             var slot = _manager.Slots.FirstOrDefault(s => s.SlotNumber == slotNumber);
-            HideOverlay();
+            ForceCloseOverlay();
             if (slot != null && BeforeGameResumedHook != null)
             {
                 await BeforeGameResumedHook.Invoke(slot);
@@ -675,7 +895,7 @@ namespace PcQuickResume.UI
             if (StoreGameScanner.LaunchGame(game, out string error))
             {
                 StatusText.Text = $"Abrindo '{game.Name}'...";
-                HideOverlay();
+                ForceCloseOverlay();
             }
             else
             {
@@ -686,6 +906,9 @@ namespace PcQuickResume.UI
         // Navegação pelo controle (XInput + DS4/Switch WinMM)
         public void HandleGamepadDirection(GamepadDirection dir)
         {
+            if (_isSettingsOpen)
+                return;
+
             if (_isHistoryOpen)
             {
                 if (_historySessions.Count == 0)
@@ -722,7 +945,8 @@ namespace PcQuickResume.UI
             }
             else
             {
-                int cols = Math.Max(1, (int)(LibraryWrapPanel.ActualWidth / 188));
+                double stride = _isCompactLayout ? 154 : 186;
+                int cols = Math.Max(1, (int)(LibraryWrapPanel.ActualWidth / stride));
                 switch (dir)
                 {
                     case GamepadDirection.Left:
@@ -753,6 +977,9 @@ namespace PcQuickResume.UI
 
         public async void HandleGamepadA()
         {
+            if (_isSettingsOpen || _isHistoryOpen)
+                return;
+
             if (_focusInSlots)
             {
                 int slotNum = _selectedSlotIndex + 1;
@@ -767,11 +994,17 @@ namespace PcQuickResume.UI
 
         public async void HandleGamepadX()
         {
+            if (_isSettingsOpen || _isHistoryOpen)
+                return;
+
             await PauseActiveAsync();
         }
 
         public void HandleGamepadY()
         {
+            if (_isSettingsOpen)
+                return;
+
             if (_isHistoryOpen)
             {
                 if (_selectedHistoryIndex >= 0 && _selectedHistoryIndex < _historySessions.Count)
@@ -791,10 +1024,18 @@ namespace PcQuickResume.UI
 
         public void HandleGamepadTab(int delta)
         {
+            if (_isSettingsOpen || _isHistoryOpen)
+                return;
+
             _selectedTabIndex = (_selectedTabIndex + delta + _storeTabs.Length) % _storeTabs.Length;
             _selectedGameIndex = 0;
             RenderStoreTabs();
             ApplyLibraryFilter();
+            if (_selectedTabIndex >= 0 && _selectedTabIndex < StoreTabsPanel.Children.Count &&
+                StoreTabsPanel.Children[_selectedTabIndex] is FrameworkElement fe)
+            {
+                fe.BringIntoView();
+            }
         }
 
         private async System.Threading.Tasks.Task PauseActiveAsync()
@@ -850,6 +1091,15 @@ namespace PcQuickResume.UI
             StatusText.Text = $"'{active.WindowTitle}' fixado na biblioteca!";
         }
 
+        private void OnCycleProfileClick(object sender, RoutedEventArgs e)
+        {
+            _settings.ControlProfile = DevicePromptHelper.CycleProfileSetting(_settings.ControlProfile);
+            _settings.Save();
+            UpdatePrompts();
+            RenderSlots();
+            StatusText.Text = $"Perfil alterado para: {_currentPrompts.ProfileBadge}";
+        }
+
         private void OnOptionsChanged(object sender, RoutedEventArgs e)
         {
             if (_initializingOptions)
@@ -861,8 +1111,66 @@ namespace PcQuickResume.UI
             _settings.AutoRestoreKeyboardLayout = AutoRestoreKeyboardCheck.IsChecked == true;
             _settings.Save();
             SwapButtonsChanged?.Invoke(_settings.SwapConfirmCancelButtons);
+            UpdatePrompts();
+            RenderSlots();
             ApplyLibraryFilter();
         }
+
+        // Modal Opções & Sistema
+        public void OpenSettingsModal()
+        {
+            _isSettingsOpen = true;
+            RenderProfileButtons();
+            UpdatePrompts();
+            SettingsModal.Visibility = Visibility.Visible;
+        }
+
+        private void CloseSettingsModal()
+        {
+            _isSettingsOpen = false;
+            SettingsModal.Visibility = Visibility.Collapsed;
+            RefreshAll();
+        }
+
+        private void RenderProfileButtons()
+        {
+            ProfileButtonsPanel.Children.Clear();
+            var options = new (string Value, string Label)[]
+            {
+                ("Auto", "Auto"),
+                ("Switch", "Nintendo Switch"),
+                ("Xbox", "Xbox"),
+                ("PlayStation", "PlayStation"),
+                ("Keyboard", "Teclado")
+            };
+
+            foreach (var (val, label) in options)
+            {
+                bool active = string.Equals(_settings.ControlProfile, val, StringComparison.OrdinalIgnoreCase);
+                string captured = val;
+                var btn = new Button
+                {
+                    Content = label,
+                    Style = (Style)FindResource(active ? "PrimaryButtonStyle" : "ActionButtonStyle"),
+                    Margin = new Thickness(0, 0, 8, 6),
+                    Padding = new Thickness(14, 7, 14, 7)
+                };
+                btn.Click += (_, __) =>
+                {
+                    _settings.ControlProfile = captured;
+                    _settings.Save();
+                    UpdatePrompts();
+                    RenderSlots();
+                    RenderProfileButtons();
+                };
+                ProfileButtonsPanel.Children.Add(btn);
+            }
+        }
+
+        private void OnOpenSettingsClick(object sender, RoutedEventArgs e) => OpenSettingsModal();
+        private void OnCloseSettingsClick(object sender, RoutedEventArgs e) => CloseSettingsModal();
+        private void OnSettingsBackdropClick(object sender, MouseButtonEventArgs e) => CloseSettingsModal();
+        private void OnModalCardClick(object sender, MouseButtonEventArgs e) => e.Handled = true;
 
         private void OnRestoreKeyboardClick(object sender, RoutedEventArgs e)
         {
@@ -887,15 +1195,17 @@ namespace PcQuickResume.UI
         {
             SortModeButton.Content = _settings.LibrarySortMode switch
             {
-                "MostPlayed" => "Ordenar: Mais jogados",
-                "Alphabetical" => "Ordenar: A-Z",
-                _ => "Ordenar: Recentes"
+                "MostPlayed" => "Mais jogados",
+                "Alphabetical" => "A-Z",
+                _ => "Recentes"
             };
         }
 
         // Modal Histórico de Sessões
         public void OpenHistoryModal()
         {
+            _isSettingsOpen = false;
+            SettingsModal.Visibility = Visibility.Collapsed;
             _isHistoryOpen = true;
             _editingSessionId = null;
             _selectedHistoryIndex = 0;
@@ -1003,10 +1313,7 @@ namespace PcQuickResume.UI
                         : new SolidColorBrush(Color.FromRgb(48, 54, 61))
                 };
 
-                rowBorder.MouseLeftButtonDown += (_, __) =>
-                {
-                    _selectedHistoryIndex = capturedIdx;
-                };
+                rowBorder.MouseLeftButtonDown += (_, __) => _selectedHistoryIndex = capturedIdx;
 
                 var stack = new StackPanel();
                 var topDock = new DockPanel();
@@ -1061,6 +1368,7 @@ namespace PcQuickResume.UI
                     Content = isEditing ? "Cancelar" : "Editar",
                     Style = (Style)FindResource("ActionButtonStyle"),
                     Padding = new Thickness(10, 4, 10, 4),
+                    MinHeight = 30,
                     FontSize = 12
                 };
                 editBtn.Click += (_, __) =>
@@ -1075,6 +1383,7 @@ namespace PcQuickResume.UI
                     Content = "Excluir",
                     Style = (Style)FindResource("ActionButtonStyle"),
                     Padding = new Thickness(10, 4, 10, 4),
+                    MinHeight = 30,
                     FontSize = 12
                 };
                 deleteBtn.Click += (_, __) => DeleteHistorySessionWithGuard(session);
@@ -1117,6 +1426,7 @@ namespace PcQuickResume.UI
                         Content = "Salvar",
                         Style = (Style)FindResource("PrimaryButtonStyle"),
                         Padding = new Thickness(12, 4, 12, 4),
+                        MinHeight = 30,
                         FontSize = 12
                     };
                     saveBtn.Click += (_, __) =>
@@ -1169,7 +1479,6 @@ namespace PcQuickResume.UI
         }
 
         private void OnOpenHistoryClick(object sender, RoutedEventArgs e) => OpenHistoryModal();
-
         private void OnCloseHistoryClick(object sender, RoutedEventArgs e) => CloseHistoryModal();
 
         private void OnHistoryFilterChanged(object sender, SelectionChangedEventArgs e)
@@ -1240,6 +1549,12 @@ namespace PcQuickResume.UI
             }
         }
 
+        private void OnPrivilegeBadgeClick(object sender, RoutedEventArgs e)
+        {
+            if (!_hasDebugPrivilege)
+                ElevateRequested?.Invoke();
+        }
+
         private void OnElevateClick(object sender, RoutedEventArgs e) => ElevateRequested?.Invoke();
 
         private void OnDisconnectRdpClick(object sender, RoutedEventArgs e)
@@ -1259,7 +1574,7 @@ namespace PcQuickResume.UI
                 return;
 
             BeforeHibernate?.Invoke();
-            HideOverlay();
+            ForceCloseOverlay();
             if (!RdpSessionService.HibernatePc(out string msg))
             {
                 PrepareAndShow();
@@ -1296,6 +1611,10 @@ namespace PcQuickResume.UI
             {
                 HideOverlay();
                 e.Handled = true;
+            }
+            else if (_isSettingsOpen)
+            {
+                return;
             }
             else if (e.Key == Key.Left && !SearchBox.IsFocused)
             {

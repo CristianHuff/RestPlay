@@ -11,7 +11,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>PcQuickResume</AssemblyName>
     <RootNamespace>PcQuickResume</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <Description>Utilitário Windows estilo Quick Resume (até 3 jogos pausados) com biblioteca multi-lojas, suporte a Moonlight/Sunshine e proteção de sessão RDP.</Description>
   </PropertyGroup>
 

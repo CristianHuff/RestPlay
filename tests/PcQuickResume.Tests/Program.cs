@@ -33,6 +33,7 @@ namespace PcQuickResume.Tests
             RunTest("PlaytimeTrackerService lifecycle, edit & delete", TestPlaytimeTracker);
             RunTest("SteamClientController utility exclusion", TestSteamUtilityExclusion);
             RunTest("InputGuardService layout detection & preferred accent HKL", TestInputGuard);
+            RunTest("DevicePromptHelper auto-detection & dynamic glyphs", TestDevicePromptHelper);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -333,6 +334,28 @@ namespace PcQuickResume.Tests
             using var guard = new InputGuardService();
             Assert(guard.TryTriggerWithCooldown("test", 400), "Primeiro trigger deveria passar");
             Assert(!guard.TryTriggerWithCooldown("test", 400), "Segundo trigger imediato deveria ser bloqueado pelo cooldown");
+        }
+
+        private static void TestDevicePromptHelper()
+        {
+            // Caso real da foto do Nintendo Switch em 1280x720 via Moonlight
+            var switchAuto = DevicePromptHelper.ResolveEffectiveProfile("Auto", "Xbox (XInput #0)", 1280, 720);
+            Assert(switchAuto == ControlProfileKind.Switch, $"Esperava Switch em 1280x720, obteve {switchAuto}");
+
+            var xboxAuto = DevicePromptHelper.ResolveEffectiveProfile("Auto", "Xbox (XInput #0)", 1920, 1080);
+            Assert(xboxAuto == ControlProfileKind.Xbox, $"Esperava Xbox em 1080p, obteve {xboxAuto}");
+
+            var psAuto = DevicePromptHelper.ResolveEffectiveProfile("Auto", "DS4 / Switch (Sunshine)", 1920, 1080);
+            Assert(psAuto == ControlProfileKind.PlayStation, $"Esperava PlayStation para DS4 em 1080p, obteve {psAuto}");
+
+            var promptsPositional = DevicePromptHelper.GetPrompts(ControlProfileKind.Switch, swapAB: false, isAuto: true);
+            Assert(promptsPositional.Confirm == "[B ↓]", $"Confirm inesperado: {promptsPositional.Confirm}");
+            Assert(promptsPositional.Pause == "[Y ←]", $"Pause inesperado: {promptsPositional.Pause}");
+            Assert(promptsPositional.FastPauseCombo == "L+R+⬆", $"FastPauseCombo inesperado: {promptsPositional.FastPauseCombo}");
+
+            var promptsSwapped = DevicePromptHelper.GetPrompts(ControlProfileKind.Switch, swapAB: true, isAuto: false);
+            Assert(promptsSwapped.Confirm == "[A]", $"Confirm swapped inesperado: {promptsSwapped.Confirm}");
+            Assert(promptsSwapped.Cancel == "[B]", $"Cancel swapped inesperado: {promptsSwapped.Cancel}");
         }
 
         private static async Task TestSuspendResumeCycle()

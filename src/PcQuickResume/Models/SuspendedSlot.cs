@@ -26,7 +26,9 @@ namespace PcQuickResume.Models
 
         [JsonIgnore]
         public string RamSavedDisplay =>
-            $"{FormatBytes(RamBeforeBytes)} -> {FormatBytes(RamAfterBytes)}";
+            RamBeforeBytes > 0
+                ? $"Liberou {FormatBytes(Math.Max(0, RamBeforeBytes - RamAfterBytes))}"
+                : FormatBytes(RamAfterBytes);
 
         [JsonIgnore]
         public string PausedDurationDisplay

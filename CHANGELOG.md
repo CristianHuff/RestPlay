@@ -4,6 +4,20 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.5.0] - 2026-12-29
+
+### Adicionado
+
+- **Layout responsivo multi-resolução (`720p HD Switch/Celular`, `1080p Full HD`, `4K TV` e `NVIDIA Surround`)**: cabeçalho em 2 colunas sem colisão, `MaxWidth="1840"` centralizado em telas ultrawide/Surround, escala proporcional (`ScaleTransform`) acima de `1200p` (4K), slots vazios compactos em `720p`, cards adaptativos (`144×194` em HD vs `174×234` em Full HD+) e rodapé sem cortes.
+- **Experiência nativa por Toque (Moonlight Touch Mode)**: rolagem fluida por arrasto do dedo (`PanningMode` + `AttachDragScroll` com supressão de toque acidental acima de `10 px`) na grade de capas, nas abas horizontais de lojas e no histórico de sessões, botões maiores e toque em slot vazio para pausar o jogo atual.
+- **Fast Pause e Fast Resume globais no controle**: **`L + R + ⬆`** (Fast Pause/Quick Save direto de dentro do jogo, abrindo o Dash com o slot salvo) e **`L + R + ➡`** (Fast Resume do último slot pausado), além de **`L + R + ⬇`** para abrir/fechar o Menu Dash.
+- **Perfis adaptativos de botões (`DevicePromptHelper`)**: auto-detecção (`Switch` em `1280×720` com controle, `PlayStation` para DS4, `Xbox` para XInput, `Teclado` sem controle) ou seleção manual com 1 toque (`Auto` / `Switch` / `Xbox` / `PlayStation` / `Teclado`), atualizando todos os rótulos, dicas do rodapé e guia de atalhos.
+- **Modal `⚙ Opções & Sistema`**: reúne seletor de perfil, guia completo de atalhos do dispositivo ativo, preferências e ações de sistema (mantendo a barra principal limpa no Switch).
+
+### Alterado
+
+- Texto de memória nos slots simplificado para `Liberou X MB` (mais legível em telas HD).
+
 ## [0.4.0] - 2026-12-28
 
 ### Adicionado

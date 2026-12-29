@@ -32,17 +32,29 @@ namespace PcQuickResume.Services
             NativeMethods.XInputButtons.LeftShoulder |
             NativeMethods.XInputButtons.RightShoulder |
             NativeMethods.XInputButtons.DPadDown;
+        private readonly NativeMethods.XInputButtons _fastPauseCombo =
+            NativeMethods.XInputButtons.LeftShoulder |
+            NativeMethods.XInputButtons.RightShoulder |
+            NativeMethods.XInputButtons.DPadUp;
+        private readonly NativeMethods.XInputButtons _fastResumeCombo =
+            NativeMethods.XInputButtons.LeftShoulder |
+            NativeMethods.XInputButtons.RightShoulder |
+            NativeMethods.XInputButtons.DPadRight;
         private readonly NativeMethods.XInputButtons _altCombo =
             NativeMethods.XInputButtons.LeftShoulder |
             NativeMethods.XInputButtons.RightShoulder |
             NativeMethods.XInputButtons.Back;
 
         private readonly Stopwatch _comboStopwatch = new Stopwatch();
+        private readonly Stopwatch _fastPauseStopwatch = new Stopwatch();
+        private readonly Stopwatch _fastResumeStopwatch = new Stopwatch();
         private readonly Stopwatch _guideStopwatch = new Stopwatch();
         private readonly Stopwatch _winMmRescanStopwatch = new Stopwatch();
         private readonly List<(uint Id, NativeMethods.JOYCAPSW Caps)> _winMmPads = new List<(uint, NativeMethods.JOYCAPSW)>();
 
         private bool _comboArmed = true;
+        private bool _fastPauseArmed = true;
+        private bool _fastResumeArmed = true;
         private bool _guideArmed = true;
         private ushort _prevButtons;
         private GamepadDirection? _heldDirection;
@@ -54,6 +66,8 @@ namespace PcQuickResume.Services
         public string ActiveControllerLabel => _activeControllerLabel;
 
         public event Action? ToggleOverlayRequested;
+        public event Action? QuickPauseRequested;
+        public event Action? QuickResumeLastRequested;
         public event Action<GamepadDirection>? NavigateDirection;
         public event Action? ActionA;
         public event Action? ActionB;
@@ -118,8 +132,12 @@ namespace PcQuickResume.Services
             if (!pad.Connected)
             {
                 _comboStopwatch.Reset();
+                _fastPauseStopwatch.Reset();
+                _fastResumeStopwatch.Reset();
                 _guideStopwatch.Reset();
                 _comboArmed = true;
+                _fastPauseArmed = true;
+                _fastResumeArmed = true;
                 _guideArmed = true;
                 _prevButtons = 0;
                 _heldDirection = null;
@@ -147,6 +165,42 @@ namespace PcQuickResume.Services
             {
                 _comboStopwatch.Reset();
                 _comboArmed = true;
+            }
+
+            // Fast Pause: L + R + Cima (350ms)
+            if ((buttons & _fastPauseCombo) == _fastPauseCombo)
+            {
+                if (!_fastPauseStopwatch.IsRunning)
+                    _fastPauseStopwatch.Restart();
+
+                if (_fastPauseArmed && _fastPauseStopwatch.ElapsedMilliseconds >= _comboHoldMs)
+                {
+                    _fastPauseArmed = false;
+                    QuickPauseRequested?.Invoke();
+                }
+            }
+            else
+            {
+                _fastPauseStopwatch.Reset();
+                _fastPauseArmed = true;
+            }
+
+            // Fast Resume último slot: L + R + Direita (350ms)
+            if ((buttons & _fastResumeCombo) == _fastResumeCombo)
+            {
+                if (!_fastResumeStopwatch.IsRunning)
+                    _fastResumeStopwatch.Restart();
+
+                if (_fastResumeArmed && _fastResumeStopwatch.ElapsedMilliseconds >= _comboHoldMs)
+                {
+                    _fastResumeArmed = false;
+                    QuickResumeLastRequested?.Invoke();
+                }
+            }
+            else
+            {
+                _fastResumeStopwatch.Reset();
+                _fastResumeArmed = true;
             }
 
             // Botão Home/PS/Guide segurado por 550ms também abre/fecha o Overlay.

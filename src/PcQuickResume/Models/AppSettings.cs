@@ -23,6 +23,7 @@ namespace PcQuickResume.Models
         public bool CloseSteamWhenPaused { get; set; } = false;
         public bool AutoRestoreKeyboardLayout { get; set; } = true;
         public string LibrarySortMode { get; set; } = "Recent";
+        public string ControlProfile { get; set; } = "Auto";
         public List<string> CustomGameFolders { get; set; } = GetDefaultCustomGameFolders();
         public List<InstalledGame> PinnedGames { get; set; } = new List<InstalledGame>();
         public List<string> IgnoredProcessNames { get; set; } = new List<string>
@@ -114,6 +115,8 @@ namespace PcQuickResume.Models
                             loaded.LudotecaPath = @"E:\Games e Consoles\ludoteca";
                         if (string.IsNullOrWhiteSpace(loaded.LibrarySortMode))
                             loaded.LibrarySortMode = "Recent";
+                        if (string.IsNullOrWhiteSpace(loaded.ControlProfile))
+                            loaded.ControlProfile = "Auto";
                         return loaded;
                     }
                 }
