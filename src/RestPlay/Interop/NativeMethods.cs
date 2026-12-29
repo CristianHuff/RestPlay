@@ -1,7 +1,9 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
+using Microsoft.Win32;
 
 namespace RestPlay.Interop
 {
@@ -215,6 +217,135 @@ namespace RestPlay.Interop
                 // Best effort.
             }
             return (0, 0);
+        }
+
+        internal readonly record struct VirtualMemoryHeadroom(
+            ulong CurrentAvailCommitBytes,
+            ulong CurrentTotalCommitBytes,
+            ulong EffectiveAvailCommitBytes,
+            bool IsAutoExpandPageFile);
+
+        internal static VirtualMemoryHeadroom ComputeEffectiveCommitHeadroom(
+            ulong availCommit,
+            ulong totalCommit,
+            ulong totalPhys,
+            string[]? pagingFilesSpec,
+            ulong pagefileDriveFreeBytes)
+        {
+            ulong currentPf = totalCommit > totalPhys ? totalCommit - totalPhys : 0UL;
+            const ulong diskSafetyReserve = 2UL * 1024 * 1024 * 1024;
+            ulong usableDiskFree = pagefileDriveFreeBytes > diskSafetyReserve
+                ? pagefileDriveFreeBytes - diskSafetyReserve
+                : 0UL;
+
+            if (pagingFilesSpec != null)
+            {
+                bool isAuto = false;
+                ulong maxFixedTotalBytes = 0;
+
+                foreach (string raw in pagingFilesSpec)
+                {
+                    string entry = (raw ?? string.Empty).Trim();
+                    if (string.IsNullOrEmpty(entry))
+                        continue;
+
+                    if (entry.StartsWith("?:", StringComparison.OrdinalIgnoreCase) ||
+                        entry.EndsWith(" 0 0", StringComparison.Ordinal))
+                    {
+                        isAuto = true;
+                        break;
+                    }
+
+                    string[] parts = entry.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 3 && ulong.TryParse(parts[^1], out ulong maxMb) && maxMb > 0)
+                    {
+                        maxFixedTotalBytes += maxMb * 1024UL * 1024UL;
+                    }
+                }
+
+                if (isAuto)
+                {
+                    ulong maxPfCap = Math.Max(totalPhys * 3UL, totalPhys + (4UL * 1024 * 1024 * 1024));
+                    ulong remainingCap = maxPfCap > currentPf ? maxPfCap - currentPf : 0UL;
+                    ulong expandable = Math.Min(usableDiskFree, remainingCap);
+                    return new VirtualMemoryHeadroom(availCommit, totalCommit, availCommit + expandable, true);
+                }
+
+                if (maxFixedTotalBytes > 0)
+                {
+                    ulong remainingFixed = maxFixedTotalBytes > currentPf ? maxFixedTotalBytes - currentPf : 0UL;
+                    ulong expandable = Math.Min(usableDiskFree, remainingFixed);
+                    return new VirtualMemoryHeadroom(availCommit, totalCommit, availCommit + expandable, false);
+                }
+            }
+
+            return new VirtualMemoryHeadroom(availCommit, totalCommit, availCommit, false);
+        }
+
+        public static VirtualMemoryHeadroom GetVirtualMemoryHeadroom()
+        {
+            try
+            {
+                var mem = new MEMORYSTATUSEX
+                {
+                    dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>()
+                };
+                if (!GlobalMemoryStatusEx(ref mem))
+                    return default;
+
+                string[]? pagingFiles = null;
+                string[]? existingFiles = null;
+                try
+                {
+                    using var key = Registry.LocalMachine.OpenSubKey(
+                        @"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management");
+                    if (key != null)
+                    {
+                        pagingFiles = key.GetValue("PagingFiles") as string[];
+                        existingFiles = key.GetValue("ExistingPageFiles") as string[];
+                    }
+                }
+                catch
+                {
+                    // Registry read fallback: return raw commit values.
+                }
+
+                string driveRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+                if (existingFiles != null)
+                {
+                    foreach (string ef in existingFiles)
+                    {
+                        string cleaned = (ef ?? string.Empty).Replace(@"\??\", string.Empty).Trim();
+                        string? root = Path.GetPathRoot(cleaned);
+                        if (!string.IsNullOrWhiteSpace(root))
+                        {
+                            driveRoot = root;
+                            break;
+                        }
+                    }
+                }
+
+                ulong driveFree = 0;
+                try
+                {
+                    driveFree = (ulong)Math.Max(0L, new DriveInfo(driveRoot).AvailableFreeSpace);
+                }
+                catch
+                {
+                    driveFree = 0;
+                }
+
+                return ComputeEffectiveCommitHeadroom(
+                    mem.ullAvailPageFile,
+                    mem.ullTotalPageFile,
+                    mem.ullTotalPhys,
+                    pagingFiles,
+                    driveFree);
+            }
+            catch
+            {
+                return default;
+            }
         }
 
         [DllImport("kernel32.dll")]

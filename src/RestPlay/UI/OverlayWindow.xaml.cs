@@ -503,9 +503,11 @@ namespace RestPlay.UI
             PauseActiveButton.Content = isKeyboard ? "Pausar (Ctrl+Shift+P)" : $"{_currentPrompts.Pause} Pausar";
             CloseOverlayButton.Content = $"{_currentPrompts.Cancel} Fechar";
             ShoulderHintText.Text = isKeyboard ? "Lojas:" : _currentPrompts.Shoulders;
-            var (availCommit, _) = NativeMethods.GetCommitMemoryInfo();
-            string commitPart = availCommit > 0
-                ? $"  •  {Loc.Format("Commit livre: {0:0.0} GB", "Free commit: {0:0.0} GB", availCommit / (1024.0 * 1024.0 * 1024.0))}"
+            var vm = NativeMethods.GetVirtualMemoryHeadroom();
+            string commitPart = vm.EffectiveAvailCommitBytes > 0
+                ? $"  •  {(vm.IsAutoExpandPageFile
+                    ? Loc.Format("Mem. virtual disp.: {0:0.0} GB (auto)", "Virtual mem headroom: {0:0.0} GB (auto)", vm.EffectiveAvailCommitBytes / (1024.0 * 1024.0 * 1024.0))
+                    : Loc.Format("Commit livre: {0:0.0} GB", "Free commit: {0:0.0} GB", vm.EffectiveAvailCommitBytes / (1024.0 * 1024.0 * 1024.0)))}"
                 : string.Empty;
             string slotsModeSuffix = _settings.IsUnlimitedSlots ? " (∞)" : string.Empty;
             SlotsTitleText.Text = $"{Loc.Pick("SLOTS DE DESCANSO", "REST SLOTS")}{slotsModeSuffix}{commitPart}";
@@ -1726,8 +1728,30 @@ namespace RestPlay.UI
             await ExecuteConfirmedSlotResumeAsync(slotNumber, allowSwapWithActive: true);
         }
 
-        private void LaunchGameItem(InstalledGame game)
+        private async void LaunchGameItem(InstalledGame game)
         {
+            if (_manager.Slots.Count > 0)
+            {
+                var vm = NativeMethods.GetVirtualMemoryHeadroom();
+                const ulong minLaunchReserveBytes = 2048UL * 1024 * 1024;
+                if (vm.EffectiveAvailCommitBytes > 0 && vm.EffectiveAvailCommitBytes < minLaunchReserveBytes)
+                {
+                    double gb = vm.EffectiveAvailCommitBytes / (1024.0 * 1024.0 * 1024.0);
+                    var choice = await ShowCustomAlertAsync(
+                        Loc.Pick("MEMÓRIA VIRTUAL BAIXA", "LOW VIRTUAL MEMORY"),
+                        Loc.Format("Abrir '{0}' mesmo assim?", "Launch '{0}' anyway?", game.Name),
+                        Loc.Format(
+                            "Restam apenas {0:0.0} GB de memória virtual disponível (mesmo considerando o pagefile.sys).\nAbrir outro jogo agora pode causar instabilidade.",
+                            "Only {0:0.0} GB of virtual memory headroom remains (including pagefile.sys).\nLaunching another game may cause instability.",
+                            gb),
+                        primaryText: Loc.Pick("Abrir mesmo assim", "Launch anyway"),
+                        cancelText: Loc.Pick("Cancelar", "Cancel"),
+                        isWarning: true);
+                    if (choice != CustomAlertResult.Primary)
+                        return;
+                }
+            }
+
             if (StoreGameScanner.LaunchGame(game, out string error))
             {
                 StatusText.Text = $"Abrindo '{game.Name}'...";

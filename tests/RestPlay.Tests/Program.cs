@@ -529,6 +529,29 @@ namespace RestPlay.Tests
             Assert(totalCommit > 0, "TotalCommitBytes deveria ser > 0");
             Assert(availCommit > 0, "AvailCommitBytes deveria ser > 0");
 
+            var vm = RestPlay.Interop.NativeMethods.GetVirtualMemoryHeadroom();
+            Assert(vm.EffectiveAvailCommitBytes >= vm.CurrentAvailCommitBytes && vm.EffectiveAvailCommitBytes > 0,
+                "EffectiveAvailCommitBytes deveria ser >= CurrentAvailCommitBytes e > 0");
+
+            const ulong gb = 1024UL * 1024UL * 1024UL;
+            var autoVm = RestPlay.Interop.NativeMethods.ComputeEffectiveCommitHeadroom(
+                (ulong)(1.4 * gb),
+                83UL * gb,
+                64UL * gb,
+                new[] { @"?:\pagefile.sys" },
+                138UL * gb);
+            Assert(autoVm.IsAutoExpandPageFile && autoVm.EffectiveAvailCommitBytes > 100UL * gb,
+                "Pagefile automático com 138 GB livres deveria reportar > 100 GB de headroom efetivo");
+
+            var disabledVm = RestPlay.Interop.NativeMethods.ComputeEffectiveCommitHeadroom(
+                (ulong)(1.4 * gb),
+                64UL * gb,
+                64UL * gb,
+                Array.Empty<string>(),
+                138UL * gb);
+            Assert(!disabledVm.IsAutoExpandPageFile && disabledVm.EffectiveAvailCommitBytes == (ulong)(1.4 * gb),
+                "Sem pagefile o headroom efetivo deve permanecer igual ao commit atual");
+
             string tempDir = Path.Combine(Path.GetTempPath(), "RestPlaySlotsModeTest-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
             try

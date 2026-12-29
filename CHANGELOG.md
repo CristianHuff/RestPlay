@@ -4,6 +4,17 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.9.0-beta.5] - 2026-12-29
+
+### Corrigido
+
+- **Falso positivo de "Memória virtual muito baixa" ao pausar jogos**: remove o bloqueio de commit ao pausar um processo já em execução em `QuickResumeManager` (congelar com `NtSuspendProcess` + `K32EmptyWorkingSet` aloca `+0 MB` novos e *libera* RAM física).
+- **Cálculo real de expansão do `pagefile.sys` (`NativeMethods.GetVirtualMemoryHeadroom`)**: detecta pagefile gerenciado automaticamente pelo Windows (`?:\pagefile.sys`), somando a folga real de expansão no SSD ao espaço livre de commit e exibindo `(auto)` no cabeçalho dos slots.
+
+### Alterado
+
+- O aviso de memória virtual baixa (`< 2.0 GB` reais após considerar o `pagefile.sys`) passa a aparecer apenas como confirmação opcional ao **abrir um novo jogo** enquanto já existem slots pausados.
+
 ## [0.9.0-beta.4] - 2026-12-29
 
 ### Corrigido

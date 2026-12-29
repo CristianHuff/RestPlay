@@ -362,17 +362,6 @@ namespace RestPlay.Services
             if (!IsUnlimitedSlots && _slots.Count >= _settings.MaxSlots)
                 return (false, Loc.Format("Os {0} slots de descanso já estão ocupados. Retome ou encerre um slot primeiro.", "All {0} rest slots are full. Resume or close a slot first.", _settings.MaxSlots), null);
 
-            var (availCommit, _) = NativeMethods.GetCommitMemoryInfo();
-            const ulong minCommitReserveBytes = 2500UL * 1024 * 1024;
-            if (availCommit > 0 && availCommit < minCommitReserveBytes)
-            {
-                double gbFree = availCommit / (1024.0 * 1024.0 * 1024.0);
-                return (false, Loc.Format(
-                    "Memória virtual livre baixa ({0:0.0} GB). Encerre um slot pausado ou amplie o pagefile.sys antes de pausar outro jogo.",
-                    "Low free virtual memory ({0:0.0} GB). Close a paused slot or increase pagefile.sys before freezing another game.",
-                    gbFree), null);
-            }
-
             if (preferredSlotNumber.HasValue && _slots.Any(s => s.SlotNumber == preferredSlotNumber.Value))
                 return (false, $"O Slot {preferredSlotNumber.Value} já está ocupado.", null);
 
