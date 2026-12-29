@@ -49,6 +49,10 @@ jobs:
                 -p:IncludeNativeLibrariesForSelfExtract=$selfContained `
                 -o $stageDir
 
+              if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$stageDir/RestPlay.exe")) {
+                  throw "dotnet publish failed for mode: $mode"
+              }
+
               Copy-Item README.md, CHANGELOG.md, LICENSE -Destination $stageDir -Force
               if (Test-Path docs) { Copy-Item docs -Destination "$stageDir/docs" -Recurse -Force }
               Copy-Item scripts -Destination "$stageDir/scripts" -Recurse -Force

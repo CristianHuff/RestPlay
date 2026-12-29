@@ -14,7 +14,8 @@ O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 
 ### Corrigido
 
-- Workflow `.github/workflows/release.yml` ajustado para executar `RestPlay.Tests.exe` em `bin\x64\Release\`, gravar `-p:Version` a partir da tag, incluir `docs/` nos pacotes `.zip` e marcar tags com `-` como `prerelease`.
+- Workflow `.github/workflows/release.yml` ajustado para executar `RestPlay.Tests.exe` em `bin\x64\Release\`, gravar `-p:Version` a partir da tag, incluir `docs/` nos pacotes `.zip`, validar o resultado de `dotnet publish` e marcar tags com `-` como `prerelease`.
+- Restaurada a fonte oficial `nuget.org` no `NuGet.Config` para permitir o download dos runtime packs `win-x64` no `dotnet publish -p:PublishSingleFile=true` do GitHub Actions.
 
 ## [0.8.0] - 2026-12-29
 
