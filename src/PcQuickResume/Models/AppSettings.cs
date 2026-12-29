@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using PcQuickResume.Services;
 
 namespace PcQuickResume.Models
 {
@@ -17,14 +18,19 @@ namespace PcQuickResume.Models
         public bool HideFromTaskbarWhenPaused { get; set; } = true;
         public bool TrimRamToSsdOnPause { get; set; } = true;
         public bool AutoPauseOnRdpConnect { get; set; } = true;
-        public string LudotecaPath { get; set; } = @"E:\Games e Consoles\ludoteca";
         public bool HideSteamUtilities { get; set; } = true;
         public bool SwapConfirmCancelButtons { get; set; } = false;
         public bool CloseSteamWhenPaused { get; set; } = false;
         public bool AutoRestoreKeyboardLayout { get; set; } = true;
+        public bool FetchCoversFromWeb { get; set; } = true;
+        public string SteamGridDbApiKey { get; set; } = string.Empty;
+        public bool CheckUpdatesOnStartup { get; set; } = true;
         public string LibrarySortMode { get; set; } = "Recent";
         public string ControlProfile { get; set; } = "Auto";
-        public List<string> CustomGameFolders { get; set; } = GetDefaultCustomGameFolders();
+        public List<string> CustomGameFolders { get; set; } = new List<string>();
+        public List<string> HiddenGameIds { get; set; } = new List<string>();
+        public List<string> NeverCloseSteamGameKeys { get; set; } = new List<string>();
+        public Dictionary<string, string> CustomCoverOverrides { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public List<InstalledGame> PinnedGames { get; set; } = new List<InstalledGame>();
         public List<string> IgnoredProcessNames { get; set; } = new List<string>
         {
@@ -63,34 +69,14 @@ namespace PcQuickResume.Models
             "firefox"
         };
 
-        public static List<string> GetDefaultCustomGameFolders()
-        {
-            var candidates = new[]
-            {
-                @"D:\Recompilados",
-                @"E:\Games e Consoles\Recompilados",
-                @"D:\Abandoware",
-                @"D:\wow"
-            };
-            var list = new List<string>();
-            foreach (var dir in candidates)
-            {
-                if (Directory.Exists(dir))
-                    list.Add(dir);
-            }
-            return list;
-        }
-
         public static string GetDefaultDataDirectory()
         {
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "PcQuickResume");
+            return AppPaths.DataDirectory;
         }
 
         public static string GetDefaultSettingsPath()
         {
-            return Path.Combine(GetDefaultDataDirectory(), "settings.json");
+            return AppPaths.SettingsFilePath;
         }
 
         public static AppSettings Load(string? path = null)
@@ -107,12 +93,16 @@ namespace PcQuickResume.Models
                         if (loaded.MaxSlots < 1 || loaded.MaxSlots > 6)
                             loaded.MaxSlots = 3;
                         loaded.PinnedGames ??= new List<InstalledGame>();
-                        loaded.CustomGameFolders ??= GetDefaultCustomGameFolders();
+                        loaded.CustomGameFolders ??= new List<string>();
+                        loaded.HiddenGameIds ??= new List<string>();
+                        loaded.NeverCloseSteamGameKeys ??= new List<string>();
+                        loaded.CustomCoverOverrides = loaded.CustomCoverOverrides != null
+                            ? new Dictionary<string, string>(loaded.CustomCoverOverrides, StringComparer.OrdinalIgnoreCase)
+                            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                         loaded.IgnoredProcessNames ??= new AppSettings().IgnoredProcessNames;
                         if (!loaded.IgnoredProcessNames.Contains("Antigravity", StringComparer.OrdinalIgnoreCase))
                             loaded.IgnoredProcessNames.Add("Antigravity");
-                        if (string.IsNullOrWhiteSpace(loaded.LudotecaPath))
-                            loaded.LudotecaPath = @"E:\Games e Consoles\ludoteca";
+                        loaded.SteamGridDbApiKey ??= string.Empty;
                         if (string.IsNullOrWhiteSpace(loaded.LibrarySortMode))
                             loaded.LibrarySortMode = "Recent";
                         if (string.IsNullOrWhiteSpace(loaded.ControlProfile))

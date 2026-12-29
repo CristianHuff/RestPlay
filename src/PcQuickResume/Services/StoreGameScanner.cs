@@ -30,18 +30,53 @@ namespace PcQuickResume.Services
             "Driver4VR"
         };
 
-        public static string GetShortcutsDirectory()
+        private static readonly string[] StoreTabOrder =
         {
-            return Path.Combine(AppSettings.GetDefaultDataDirectory(), "Shortcuts");
+            "Steam", "Xbox", "Epic", "GOG", "Battle.net", "Ubisoft", "EA", "Amazon", "Emuladores", "Local"
+        };
+
+        private static readonly (string Pattern, string DisplayName)[] KnownEmulators =
+        {
+            ("retroarch", "RetroArch"),
+            ("pcsx2", "PCSX2"),
+            ("rpcs3", "RPCS3"),
+            ("dolphin", "Dolphin"),
+            ("duckstation", "DuckStation"),
+            ("ppsspp", "PPSSPP"),
+            ("cemu", "Cemu"),
+            ("ryujinx", "Ryujinx"),
+            ("yuzu", "Yuzu"),
+            ("suyu", "Suyu"),
+            ("sudachi", "Sudachi"),
+            ("azahar", "Azahar"),
+            ("citra", "Citra"),
+            ("melonds", "melonDS"),
+            ("mgba", "mGBA"),
+            ("xemu", "xemu"),
+            ("xenia", "Xenia"),
+            ("shadps4", "shadPS4"),
+            ("vita3k", "Vita3K"),
+            ("flycast", "Flycast"),
+            ("mame", "MAME"),
+            ("dosbox", "DOSBox"),
+            ("scummvm", "ScummVM")
+        };
+
+        public static string GetShortcutsDirectory(string? dataDirectory = null)
+        {
+            string baseDir = string.IsNullOrWhiteSpace(dataDirectory)
+                ? AppSettings.GetDefaultDataDirectory()
+                : dataDirectory;
+            return Path.Combine(baseDir, "Shortcuts");
         }
 
-        public List<InstalledGame> ScanAll(AppSettings settings)
+        public List<InstalledGame> ScanAll(AppSettings settings, string? dataDirectory = null)
         {
             var results = new List<InstalledGame>();
             string? steamPath = ResolveSteamPath();
 
             TryRun(() => results.AddRange(settings.PinnedGames.Select(CloneAsPinned)));
-            TryRun(() => results.AddRange(ScanShortcutsFolder()));
+            TryRun(() => results.AddRange(ScanShortcutsFolder(dataDirectory)));
             TryRun(() => results.AddRange(ScanSteam(steamPath)));
             TryRun(() => results.AddRange(ScanEpic()));
             TryRun(() => results.AddRange(ScanGog()));
@@ -71,12 +106,104 @@ namespace PcQuickResume.Services
                 }
             }
 
-            // Sincroniza capas com Ludoteca -> cache local da loja -> ícone .exe
-            GameArtworkResolver.PopulateArtwork(deduped, settings, steamPath);
+            // Sincroniza capas: Personalizada -> cache local da loja -> cache Web -> ícone .exe
+            GameArtworkResolver.PopulateArtwork(deduped, settings, steamPath, dataDirectory);
 
             return deduped
                 .OrderByDescending(g => g.IsPinned)
                 .ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        internal static bool TryClassifyEmulatorExecutable(string executablePath, out string emulatorDisplayName)
+        {
+            emulatorDisplayName = string.Empty;
+            if (string.IsNullOrWhiteSpace(executablePath))
+                return false;
+
+            string fileName = Path.GetFileNameWithoutExtension(executablePath).ToLowerInvariant();
+            foreach (var (pattern, displayName) in KnownEmulators)
+            {
+                if (fileName == pattern ||
+                    fileName.StartsWith(pattern + "-", StringComparison.OrdinalIgnoreCase) ||
+                    fileName.StartsWith(pattern + "_", StringComparison.OrdinalIgnoreCase) ||
+                    fileName.StartsWith(pattern + " ", StringComparison.OrdinalIgnoreCase) ||
+                    (pattern.Length >= 5 && fileName.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
+                {
+                    emulatorDisplayName = displayName;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static List<(string Key, string Label)> BuildVisibleStoreTabs(
+            IEnumerable<InstalledGame> allGames,
+            AppSettings settings)
+        {
+            var hiddenSet = new HashSet<string>(settings.HiddenGameIds ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            var list = (allGames ?? Enumerable.Empty<InstalledGame>()).ToList();
+
+            var hiddenItems = list.Where(g => hiddenSet.Contains(g.Id)).ToList();
+            var visiblePool = list
+                .Where(g => !hiddenSet.Contains(g.Id))
+                .Where(g => !settings.HideSteamUtilities || !g.IsUtility || g.IsPinned)
+                .ToList();
+
+            var tabs = new List<(string Key, string Label)>
+            {
+                ("Todos", $"Todos ({visiblePool.Count})")
+            };
+
+            int pinnedCount = visiblePool.Count(g => g.IsPinned);
+            if (pinnedCount > 0)
+            {
+                tabs.Add(("Fixados", $"Fixados ({pinnedCount})"));
+            }
+
+            foreach (string store in StoreTabOrder)
+            {
+                int count = visiblePool.Count(g => string.Equals(g.Store, store, StringComparison.OrdinalIgnoreCase));
+                if (count > 0)
+                {
+                    tabs.Add((store, $"{store} ({count})"));
+                }
+            }
+
+            if (hiddenItems.Count > 0)
+            {
+                tabs.Add(("Ocultos", $"Ocultos ({hiddenItems.Count})"));
+            }
+
+            return tabs;
+        }
+
+        public static List<string> DiscoverCommonFoldersOnDrives()
+        {
+            string[] commonNames =
+            {
+                "Games", "Jogos", "Emuladores", "Emulators",
+                "Recompilados", "Abandonware", "Abandoware", "ROMs"
+            };
+
+            var found = new List<string>();
+            foreach (var drive in DriveInfo.GetDrives())
+            {
+                if (drive.DriveType != DriveType.Fixed || !drive.IsReady)
+                    continue;
+
+                foreach (string name in commonNames)
+                {
+                    string candidate = Path.Combine(drive.RootDirectory.FullName, name);
+                    if (Directory.Exists(candidate))
+                        found.Add(candidate);
+                }
+            }
+
+            return found
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
 
@@ -141,9 +268,9 @@ namespace PcQuickResume.Services
             return !string.IsNullOrWhiteSpace(path) && Directory.Exists(path) ? path : null;
         }
 
-        private static IEnumerable<InstalledGame> ScanShortcutsFolder()
+        private static IEnumerable<InstalledGame> ScanShortcutsFolder(string? dataDirectory = null)
         {
-            string dir = GetShortcutsDirectory();
+            string dir = GetShortcutsDirectory(dataDirectory);
             Directory.CreateDirectory(dir);
             var list = new List<InstalledGame>();
 
@@ -152,11 +279,12 @@ namespace PcQuickResume.Services
                 string ext = Path.GetExtension(file).ToLowerInvariant();
                 if (ext is ".lnk" or ".exe" or ".url" or ".bat")
                 {
+                    bool isEmu = ext == ".exe" && TryClassifyEmulatorExecutable(file, out string emuName);
                     list.Add(new InstalledGame
                     {
                         Id = $"local:{file}",
-                        Name = Path.GetFileNameWithoutExtension(file),
-                        Store = "Local",
+                        Name = isEmu ? Path.GetFileNameWithoutExtension(file) : Path.GetFileNameWithoutExtension(file),
+                        Store = isEmu ? "Emuladores" : "Local",
                         LaunchTarget = file,
                         WorkingDirectory = dir,
                         ExecutablePath = ext == ".exe" ? file : string.Empty
@@ -893,43 +1021,70 @@ namespace PcQuickResume.Services
 
             foreach (string folder in customFolders.Where(f => !string.IsNullOrWhiteSpace(f) && Directory.Exists(f)))
             {
-                // Primeiro tenta subpastas imediatas (ex.: D:\Recompilados\ForzaHorizon1-ReImagined)
                 foreach (string sub in Directory.EnumerateDirectories(folder))
                 {
-                    string exe = FindLikelyGameExecutable(sub);
-                    if (string.IsNullOrWhiteSpace(exe))
-                        continue;
-
-                    list.Add(new InstalledGame
+                    string rootExeInSub = FindLikelyGameExecutable(sub, maxDepth: 0);
+                    if (!string.IsNullOrWhiteSpace(rootExeInSub))
                     {
-                        Id = $"local-dir:{sub}",
-                        Name = CleanLocalFolderName(new DirectoryInfo(sub).Name),
-                        Store = "Local",
-                        LaunchTarget = exe,
-                        InstallLocation = sub,
-                        ExecutablePath = exe,
-                        WorkingDirectory = Path.GetDirectoryName(exe) ?? sub
-                    });
+                        list.Add(CreateLocalOrEmulatorItem(sub, rootExeInSub));
+                        continue;
+                    }
+
+                    string deepExe = FindLikelyGameExecutable(sub, maxDepth: 2);
+                    if (!string.IsNullOrWhiteSpace(deepExe))
+                    {
+                        list.Add(CreateLocalOrEmulatorItem(sub, deepExe));
+                        continue;
+                    }
+
+                    // Se for pasta agrupadora (ex.: Emuladores\Sony\PCSX2), verifica subpastas de 2º nível.
+                    try
+                    {
+                        foreach (string nested in Directory.EnumerateDirectories(sub))
+                        {
+                            string nestedExe = FindLikelyGameExecutable(nested, maxDepth: 1);
+                            if (!string.IsNullOrWhiteSpace(nestedExe))
+                            {
+                                list.Add(CreateLocalOrEmulatorItem(nested, nestedExe));
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Skip inaccessible folder.
+                    }
                 }
 
                 // Se a própria pasta tiver um .exe na raiz, adiciona também.
                 string rootExe = FindLikelyGameExecutable(folder, maxDepth: 0);
                 if (!string.IsNullOrWhiteSpace(rootExe))
                 {
-                    list.Add(new InstalledGame
-                    {
-                        Id = $"local-dir:{folder}",
-                        Name = CleanLocalFolderName(new DirectoryInfo(folder).Name),
-                        Store = "Local",
-                        LaunchTarget = rootExe,
-                        InstallLocation = folder,
-                        ExecutablePath = rootExe,
-                        WorkingDirectory = Path.GetDirectoryName(rootExe) ?? folder
-                    });
+                    list.Add(CreateLocalOrEmulatorItem(folder, rootExe));
                 }
             }
 
             return list;
+        }
+
+        private static InstalledGame CreateLocalOrEmulatorItem(string installDir, string exePath)
+        {
+            string folderName = CleanLocalFolderName(new DirectoryInfo(installDir).Name);
+            bool isEmu = TryClassifyEmulatorExecutable(exePath, out string emuDisplayName);
+            string displayName = isEmu && folderName.Length <= 3 ? emuDisplayName : folderName;
+
+            return new InstalledGame
+            {
+                Id = isEmu ? $"emu-dir:{installDir}" : $"local-dir:{installDir}",
+                Name = isEmu && !string.IsNullOrWhiteSpace(emuDisplayName) &&
+                       !folderName.Contains(emuDisplayName, StringComparison.OrdinalIgnoreCase)
+                    ? emuDisplayName
+                    : displayName,
+                Store = isEmu ? "Emuladores" : "Local",
+                LaunchTarget = exePath,
+                InstallLocation = installDir,
+                ExecutablePath = exePath,
+                WorkingDirectory = Path.GetDirectoryName(exePath) ?? installDir
+            };
         }
 
         private static string CleanLocalFolderName(string folderName)

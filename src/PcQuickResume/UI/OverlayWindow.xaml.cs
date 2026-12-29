@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -26,8 +28,8 @@ namespace PcQuickResume.UI
         private readonly List<Border> _libraryCardBorders = new List<Border>();
         private bool _initializingOptions = true;
 
-        private readonly string[] _storeTabs = { "Todos", "Fixados", "Steam", "Epic", "Xbox", "GOG", "Ubisoft", "EA", "Battle.net", "Amazon", "Local" };
-        private int _selectedTabIndex;
+        private List<(string Key, string Label)> _storeTabs = new List<(string Key, string Label)>();
+        private string _selectedTabKey = "Todos";
         private bool _focusInSlots = true;
         private int _selectedSlotIndex;
         private int _selectedGameIndex;
@@ -45,11 +47,22 @@ namespace PcQuickResume.UI
         // Estado dos modais
         private bool _isSettingsOpen;
         private bool _isHistoryOpen;
+        private bool _isGameDetailsOpen;
+        private bool _isAboutOpen;
+
+        private InstalledGame? _selectedDetailGame;
+        private string? _editingDetailSessionId;
+        private bool _populatingDetailOptions;
+
         private List<PlaySessionRecord> _historySessions = new List<PlaySessionRecord>();
         private readonly List<Border> _historyRowBorders = new List<Border>();
         private int _selectedHistoryIndex;
         private string? _editingSessionId;
         private bool _populatingHistoryFilter;
+
+        // Background tasks (capas Web & atualizações)
+        private CancellationTokenSource? _webCoverCts;
+        private UpdateCheckResult? _latestUpdateResult;
 
         public event Action? OverlayHidden;
         public event Action<List<InstalledGame>>? LibraryReloaded;
@@ -76,31 +89,44 @@ namespace PcQuickResume.UI
             _allGames = initialGames;
             _hasDebugPrivilege = hasDebugPrivilege;
 
+            VersionBadgeButton.Content = UpdateService.GetCurrentVersionDisplay();
+            AboutVersionText.Text = UpdateService.GetCurrentVersionDisplay();
+            AboutDataPathText.Text = AppPaths.DataDirectory;
+
             HideUtilitiesCheck.IsChecked = _settings.HideSteamUtilities;
             SwapButtonsCheck.IsChecked = _settings.SwapConfirmCancelButtons;
             CloseSteamCheck.IsChecked = _settings.CloseSteamWhenPaused;
             AutoRestoreKeyboardCheck.IsChecked = _settings.AutoRestoreKeyboardLayout;
+            AutoPauseRdpCheck.IsChecked = _settings.AutoPauseOnRdpConnect;
+            FetchCoversWebCheck.IsChecked = _settings.FetchCoversFromWeb;
+            CheckUpdatesStartupCheck.IsChecked = _settings.CheckUpdatesOnStartup;
+            SteamGridDbKeyBox.Text = _settings.SteamGridDbApiKey ?? string.Empty;
             UpdateSortButtonText();
             _initializingOptions = false;
 
-            // Rolagem por toque / arraste do dedo no Moonlight Touch Mode
             AttachDragScroll(LibraryScrollViewer, Orientation.Vertical);
             AttachDragScroll(StoreTabsScrollViewer, Orientation.Horizontal);
             AttachDragScroll(HistoryScrollViewer, Orientation.Vertical);
+            AttachDragScroll(GameDetailsScrollViewer, Orientation.Vertical);
 
             _manager.SlotsChanged += () => Dispatcher.BeginInvoke(() => RefreshAll());
             _playtime.PlaytimeChanged += () => Dispatcher.BeginInvoke(() =>
             {
                 _playtime.ApplyStatsToGames(_allGames);
-                if (IsVisible && !_isHistoryOpen && !_isSettingsOpen)
+                if (IsVisible && _isGameDetailsOpen && _selectedDetailGame != null)
                 {
-                    RenderSlots();
-                    ApplyLibraryFilter();
-                    UpdateLiveActiveGameHeader();
+                    RenderGameDetailsContent();
                 }
                 else if (IsVisible && _isHistoryOpen)
                 {
                     RenderHistoryList();
+                }
+                else if (IsVisible && !_isSettingsOpen && !_isAboutOpen)
+                {
+                    RenderSlots();
+                    RenderStoreTabs();
+                    ApplyLibraryFilter();
+                    UpdateLiveActiveGameHeader();
                 }
             });
 
@@ -120,6 +146,65 @@ namespace PcQuickResume.UI
             }
 
             UpdatePrompts();
+            StartBackgroundWebCoverFetch();
+            if (_settings.CheckUpdatesOnStartup)
+            {
+                _ = CheckForUpdatesSilentlyAsync();
+            }
+        }
+
+        private void StartBackgroundWebCoverFetch()
+        {
+            if (!_settings.FetchCoversFromWeb)
+                return;
+
+            _webCoverCts?.Cancel();
+            _webCoverCts = new CancellationTokenSource();
+            var ct = _webCoverCts.Token;
+            var snapshot = _allGames.ToList();
+
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                await WebCoverService.FetchMissingCoversAsync(snapshot, _settings, updatedGame =>
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!IsVisible)
+                            return;
+
+                        if (_isGameDetailsOpen &&
+                            _selectedDetailGame != null &&
+                            string.Equals(_selectedDetailGame.Id, updatedGame.Id, StringComparison.OrdinalIgnoreCase))
+                        {
+                            RenderGameDetailsContent();
+                        }
+                        else if (!_isSettingsOpen && !_isHistoryOpen && !_isAboutOpen && !_isGameDetailsOpen)
+                        {
+                            RenderLibraryCards();
+                        }
+                    });
+                }, ct);
+            }, ct);
+        }
+
+        private async System.Threading.Tasks.Task CheckForUpdatesSilentlyAsync()
+        {
+            var result = await UpdateService.CheckForLatestReleaseAsync();
+            _latestUpdateResult = result;
+            await Dispatcher.BeginInvoke(() =>
+            {
+                if (result.IsUpdateAvailable)
+                {
+                    VersionBadgeButton.Content = $"⬆ {result.LatestVersion}";
+                    VersionBadgeButton.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                    VersionBadgeButton.BorderBrush = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                    StatusText.Text = result.Message;
+                }
+                if (_isAboutOpen)
+                {
+                    UpdateAboutModalState();
+                }
+            });
         }
 
         private void AttachDragScroll(ScrollViewer sv, Orientation orientation)
@@ -131,8 +216,7 @@ namespace PcQuickResume.UI
 
             sv.PreviewMouseLeftButtonDown += (s, e) =>
             {
-                // Ignora cliques em controles de edição de texto
-                if (e.OriginalSource is TextBox)
+                if (e.OriginalSource is TextBox || e.OriginalSource is ComboBox)
                     return;
 
                 isDown = true;
@@ -177,7 +261,6 @@ namespace PcQuickResume.UI
                 {
                     sv.ReleaseMouseCapture();
                     e.Handled = true;
-                    // Limpa o supressor no próximo tick do Dispatcher para evitar disparar MouseLeftButtonUp em cards filhos.
                     Dispatcher.BeginInvoke(() => _suppressTapFromDrag = false);
                 }
                 isDown = false;
@@ -207,7 +290,6 @@ namespace PcQuickResume.UI
             if (ActualWidth <= 0 || ActualHeight <= 0)
                 return;
 
-            // Escala proporcional para TVs 4K (mantém tamanho de fonte confortável de console).
             double scale = ActualHeight > 1200 ? Math.Clamp(ActualHeight / 1080.0, 1.0, 2.15) : 1.0;
             RootScaleTransform.ScaleX = scale;
             RootScaleTransform.ScaleY = scale;
@@ -220,18 +302,20 @@ namespace PcQuickResume.UI
                 ? new Thickness(16, 10, 16, 10)
                 : new Thickness(32, 20, 32, 18);
 
-            // Ajusta margens negativas dos modais para cobrir toda a área visível.
             var modalNegMargin = _isCompactLayout
                 ? new Thickness(-16, -10, -16, -10)
                 : new Thickness(-32, -20, -32, -18);
             SettingsModal.Margin = modalNegMargin;
             SessionHistoryModal.Margin = modalNegMargin;
+            GameDetailsModal.Margin = modalNegMargin;
+            AboutModal.Margin = modalNegMargin;
 
             AppTitleText.FontSize = _isCompactLayout ? 20 : 26;
             SearchBox.Width = _isCompactLayout ? 140 : 200;
             SlotsGrid.Margin = _isCompactLayout
                 ? new Thickness(0, 0, 0, 10)
                 : new Thickness(0, 0, 0, 14);
+            AboutButton.Visibility = _isCompactLayout ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void UpdatePrompts()
@@ -257,13 +341,15 @@ namespace PcQuickResume.UI
             FooterHintsText.Text = _currentPrompts.FooterSummary;
             CloseSettingsButton.Content = $"{_currentPrompts.Cancel} Voltar";
             CloseHistoryButton.Content = $"{_currentPrompts.Cancel} Voltar";
+            CloseGameDetailsButton.Content = $"{_currentPrompts.Cancel} Voltar";
+            CloseAboutButton.Content = $"{_currentPrompts.Cancel} Voltar";
             HistoryFooterHintText.Text = $"↑/↓ Selecionar   •   {_currentPrompts.Kill} Excluir   •   {_currentPrompts.Cancel} Voltar";
 
             SettingsShortcutGuideText.Text =
                 $"• Abrir / Fechar Menu Dash: {_currentPrompts.OpenDashCombo} (ou Ctrl+Shift+Q / Ctrl+F9)\n" +
                 $"• Fast Pause (pausar direto dentro do jogo): {_currentPrompts.FastPauseCombo} (ou Ctrl+Shift+P / Ctrl+F10)\n" +
                 $"• Fast Resume (retomar último slot pausado): {_currentPrompts.FastResumeCombo}\n" +
-                $"• No Menu: {_currentPrompts.Confirm} Confirmar/Retomar  •  {_currentPrompts.Cancel} Voltar  •  {_currentPrompts.Pause} Pausar  •  {_currentPrompts.Kill} Encerrar  •  {_currentPrompts.Shoulders} Lojas";
+                $"• No Menu: {_currentPrompts.Confirm} Detalhes/Retomar  •  {_currentPrompts.Cancel} Voltar  •  {_currentPrompts.Pause} Pausar  •  {_currentPrompts.Kill} Encerrar  •  {_currentPrompts.Shoulders} Lojas";
 
             if (_isSettingsOpen)
                 RenderProfileButtons();
@@ -306,6 +392,16 @@ namespace PcQuickResume.UI
 
         public void HideOverlay()
         {
+            if (_isAboutOpen)
+            {
+                CloseAboutModal();
+                return;
+            }
+            if (_isGameDetailsOpen)
+            {
+                CloseGameDetailsModal();
+                return;
+            }
             if (_isSettingsOpen)
             {
                 CloseSettingsModal();
@@ -323,8 +419,13 @@ namespace PcQuickResume.UI
         {
             _isSettingsOpen = false;
             _isHistoryOpen = false;
+            _isGameDetailsOpen = false;
+            _isAboutOpen = false;
+            _selectedDetailGame = null;
             SettingsModal.Visibility = Visibility.Collapsed;
             SessionHistoryModal.Visibility = Visibility.Collapsed;
+            GameDetailsModal.Visibility = Visibility.Collapsed;
+            AboutModal.Visibility = Visibility.Collapsed;
             Hide();
             OverlayHidden?.Invoke();
         }
@@ -565,16 +666,21 @@ namespace PcQuickResume.UI
 
         private void RenderStoreTabs()
         {
-            StoreTabsPanel.Children.Clear();
-            for (int i = 0; i < _storeTabs.Length; i++)
+            _storeTabs = StoreGameScanner.BuildVisibleStoreTabs(_allGames, _settings);
+            if (!_storeTabs.Any(t => string.Equals(t.Key, _selectedTabKey, StringComparison.OrdinalIgnoreCase)))
             {
-                string tab = _storeTabs[i];
-                bool selected = i == _selectedTabIndex;
-                int capturedIdx = i;
+                _selectedTabKey = "Todos";
+            }
+
+            StoreTabsPanel.Children.Clear();
+            foreach (var (key, label) in _storeTabs)
+            {
+                bool selected = string.Equals(key, _selectedTabKey, StringComparison.OrdinalIgnoreCase);
+                string capturedKey = key;
 
                 var btn = new Button
                 {
-                    Content = tab,
+                    Content = label,
                     Margin = new Thickness(0, 0, 6, 0),
                     Padding = _isCompactLayout ? new Thickness(10, 5, 10, 5) : new Thickness(12, 6, 12, 6),
                     MinHeight = 32,
@@ -594,7 +700,7 @@ namespace PcQuickResume.UI
                 {
                     if (_suppressTapFromDrag)
                         return;
-                    _selectedTabIndex = capturedIdx;
+                    _selectedTabKey = capturedKey;
                     _selectedGameIndex = 0;
                     RenderStoreTabs();
                     ApplyLibraryFilter();
@@ -606,17 +712,26 @@ namespace PcQuickResume.UI
 
         private void ApplyLibraryFilter()
         {
-            string tab = _storeTabs[_selectedTabIndex];
             string query = (SearchBox?.Text ?? string.Empty).Trim();
+            var hiddenSet = new HashSet<string>(_settings.HiddenGameIds ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
 
             IEnumerable<InstalledGame> seq = _allGames;
-            if (_settings.HideSteamUtilities && tab != "Fixados")
-                seq = seq.Where(g => !g.IsUtility || g.IsPinned);
+            if (string.Equals(_selectedTabKey, "Ocultos", StringComparison.OrdinalIgnoreCase))
+            {
+                seq = seq.Where(g => hiddenSet.Contains(g.Id));
+            }
+            else
+            {
+                seq = seq.Where(g => !hiddenSet.Contains(g.Id));
 
-            if (tab == "Fixados")
-                seq = seq.Where(g => g.IsPinned);
-            else if (tab != "Todos")
-                seq = seq.Where(g => string.Equals(g.Store, tab, StringComparison.OrdinalIgnoreCase));
+                if (_settings.HideSteamUtilities && !string.Equals(_selectedTabKey, "Fixados", StringComparison.OrdinalIgnoreCase))
+                    seq = seq.Where(g => !g.IsUtility || g.IsPinned);
+
+                if (string.Equals(_selectedTabKey, "Fixados", StringComparison.OrdinalIgnoreCase))
+                    seq = seq.Where(g => g.IsPinned);
+                else if (!string.Equals(_selectedTabKey, "Todos", StringComparison.OrdinalIgnoreCase))
+                    seq = seq.Where(g => string.Equals(g.Store, _selectedTabKey, StringComparison.OrdinalIgnoreCase));
+            }
 
             if (!string.IsNullOrWhiteSpace(query))
                 seq = seq.Where(g => g.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
@@ -653,7 +768,7 @@ namespace PcQuickResume.UI
             {
                 LibraryWrapPanel.Children.Add(new TextBlock
                 {
-                    Text = "Nenhum jogo encontrado neste filtro. Use '⚙ Opções' para adicionar pastas ou fixar jogos abertos.",
+                    Text = "Nenhum jogo encontrado neste filtro. Use '⚙ Opções' para adicionar pastas ou detectar jogos/emuladores.",
                     Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                     FontSize = 13,
                     Margin = new Thickness(4, 16, 0, 0)
@@ -692,7 +807,7 @@ namespace PcQuickResume.UI
                         return;
                     _focusInSlots = false;
                     _selectedGameIndex = capturedIdx;
-                    LaunchGameItem(game);
+                    OpenGameDetailsModal(game);
                 };
 
                 var innerGrid = new Grid();
@@ -775,12 +890,15 @@ namespace PcQuickResume.UI
                 };
                 topRow.Children.Add(storePill);
 
-                string rightTag = game.IsPinned ? "FIXADO" : (game.ArtworkSource == "Ludoteca" ? "LUDOTECA" : string.Empty);
+                var pausedSlot = FindPausedSlotForGame(game);
+                string rightTag = pausedSlot != null
+                    ? $"SLOT {pausedSlot.SlotNumber}"
+                    : (game.IsPinned ? "FIXADO" : string.Empty);
                 if (!string.IsNullOrEmpty(rightTag))
                 {
                     var tagPill = new Border
                     {
-                        Background = new SolidColorBrush(Color.FromArgb(215, 13, 17, 23)),
+                        Background = new SolidColorBrush(Color.FromArgb(225, 13, 17, 23)),
                         CornerRadius = new CornerRadius(5),
                         Padding = new Thickness(5, 2, 5, 2),
                         HorizontalAlignment = HorizontalAlignment.Right,
@@ -789,9 +907,9 @@ namespace PcQuickResume.UI
                             Text = rightTag,
                             FontSize = 8,
                             FontWeight = FontWeights.Bold,
-                            Foreground = game.IsPinned
-                                ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
-                                : new SolidColorBrush(Color.FromRgb(56, 189, 248))
+                            Foreground = pausedSlot != null
+                                ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
+                                : new SolidColorBrush(Color.FromRgb(251, 191, 36))
                         }
                     };
                     DockPanel.SetDock(tagPill, Dock.Right);
@@ -838,6 +956,37 @@ namespace PcQuickResume.UI
             }
         }
 
+        private SuspendedSlot? FindPausedSlotForGame(InstalledGame game)
+        {
+            string gameKey = PlaytimeTrackerService.BuildGameKey(game);
+            string normName = GameArtworkResolver.NormalizeTitle(game.Name);
+
+            foreach (var slot in _manager.Slots)
+            {
+                if (!string.IsNullOrWhiteSpace(slot.GameKey) &&
+                    !string.IsNullOrWhiteSpace(gameKey) &&
+                    string.Equals(slot.GameKey, gameKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    return slot;
+                }
+
+                if (!string.IsNullOrWhiteSpace(game.ExecutablePath) &&
+                    !string.IsNullOrWhiteSpace(slot.ExecutablePath) &&
+                    string.Equals(game.ExecutablePath, slot.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return slot;
+                }
+
+                if (!string.IsNullOrWhiteSpace(normName) &&
+                    string.Equals(GameArtworkResolver.NormalizeTitle(slot.DisplayTitle), normName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return slot;
+                }
+            }
+
+            return null;
+        }
+
         private static Brush GetStoreColor(string store) => store.ToLowerInvariant() switch
         {
             "steam" => new SolidColorBrush(Color.FromRgb(96, 165, 250)),
@@ -848,6 +997,7 @@ namespace PcQuickResume.UI
             "ea" => new SolidColorBrush(Color.FromRgb(251, 146, 60)),
             "battle.net" => new SolidColorBrush(Color.FromRgb(59, 130, 246)),
             "amazon" => new SolidColorBrush(Color.FromRgb(251, 191, 36)),
+            "emuladores" => new SolidColorBrush(Color.FromRgb(244, 114, 182)),
             _ => new SolidColorBrush(Color.FromRgb(148, 163, 184))
         };
 
@@ -899,14 +1049,504 @@ namespace PcQuickResume.UI
             }
             else
             {
+                DetailStatusText.Text = error;
                 StatusText.Text = error;
             }
         }
 
-        // Navegação pelo controle (XInput + DS4/Switch WinMM)
+        // ==============================
+        // Modal: Detalhes do Jogo
+        // ==============================
+        public void OpenGameDetailsModal(InstalledGame game)
+        {
+            _isSettingsOpen = false;
+            _isHistoryOpen = false;
+            _isAboutOpen = false;
+            SettingsModal.Visibility = Visibility.Collapsed;
+            SessionHistoryModal.Visibility = Visibility.Collapsed;
+            AboutModal.Visibility = Visibility.Collapsed;
+
+            _selectedDetailGame = game;
+            _editingDetailSessionId = null;
+            _isGameDetailsOpen = true;
+            DetailManualSessionPanel.Visibility = Visibility.Collapsed;
+            DetailStatusText.Text = string.Empty;
+
+            RenderGameDetailsContent();
+            GameDetailsModal.Visibility = Visibility.Visible;
+        }
+
+        private void CloseGameDetailsModal()
+        {
+            _isGameDetailsOpen = false;
+            _selectedDetailGame = null;
+            _editingDetailSessionId = null;
+            GameDetailsModal.Visibility = Visibility.Collapsed;
+            RefreshAll();
+        }
+
+        private void RenderGameDetailsContent()
+        {
+            if (_selectedDetailGame == null)
+                return;
+
+            var game = _selectedDetailGame;
+            string gameKey = PlaytimeTrackerService.BuildGameKey(game);
+            var sessions = _playtime.GetAllSessionsSnapshot(gameKey);
+            long totalSeconds = sessions.Sum(s => s.ActiveSeconds);
+            DateTime? lastUtc = sessions.Select(s => (DateTime?)s.EndedAtUtc).OrderByDescending(d => d).FirstOrDefault();
+
+            DetailTitleText.Text = game.Name;
+            DetailStoreText.Text = game.StoreBadge;
+            DetailStoreText.Foreground = GetStoreColor(game.Store);
+            DetailArtworkSourceText.Text = string.IsNullOrWhiteSpace(game.ArtworkSource) ? "Sem arte" : $"Arte: {game.ArtworkSource}";
+
+            string displayPath = !string.IsNullOrWhiteSpace(game.InstallLocation)
+                ? game.InstallLocation
+                : (!string.IsNullOrWhiteSpace(game.ExecutablePath) ? game.ExecutablePath : game.LaunchTarget);
+            DetailPathText.Text = displayPath;
+            DetailPathText.ToolTip = displayPath;
+
+            DetailTotalTimeText.Text = PlaySessionRecord.FormatDuration(totalSeconds);
+            DetailSessionCountText.Text = sessions.Count.ToString();
+            DetailLastPlayedText.Text = lastUtc.HasValue ? lastUtc.Value.ToLocalTime().ToString("dd/MM/yyyy HH:mm") : "Nunca";
+
+            // Capa / ícone grande
+            DetailCoverContent.Children.Clear();
+            var coverBmp = LoadImageCached(game.CoverImagePath, 380);
+            if (coverBmp != null)
+            {
+                DetailCoverContent.Children.Add(new Image { Source = coverBmp, Stretch = Stretch.UniformToFill });
+            }
+            else
+            {
+                var iconBmp = LoadImageCached(game.IconImagePath, 128);
+                if (iconBmp != null)
+                {
+                    DetailCoverContent.Children.Add(new Image
+                    {
+                        Source = iconBmp,
+                        Width = 78,
+                        Height = 78,
+                        Stretch = Stretch.Uniform,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+                else
+                {
+                    DetailCoverContent.Children.Add(new TextBlock
+                    {
+                        Text = game.Name.Substring(0, 1).ToUpperInvariant(),
+                        FontSize = 54,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+            }
+
+            // Botão primário: Retomar se já pausado num slot, senão Jogar agora
+            var pausedSlot = FindPausedSlotForGame(game);
+            DetailPlayButton.Content = pausedSlot != null
+                ? $"▶ Retomar do Slot {pausedSlot.SlotNumber}"
+                : "▶ Jogar agora";
+
+            DetailPinButton.Content = game.IsPinned ? "Desafixar" : "Fixar";
+            bool isHidden = _settings.HiddenGameIds.Contains(game.Id, StringComparer.OrdinalIgnoreCase);
+            DetailHideButton.Content = isHidden ? "Reexibir" : "Ocultar";
+
+            bool canOpenFolder = (!string.IsNullOrWhiteSpace(game.InstallLocation) && Directory.Exists(game.InstallLocation)) ||
+                                 (!string.IsNullOrWhiteSpace(game.ExecutablePath) && File.Exists(game.ExecutablePath));
+            DetailOpenFolderButton.IsEnabled = canOpenFolder;
+
+            // Exceção individual para Steam
+            _populatingDetailOptions = true;
+            if (string.Equals(game.Store, "Steam", StringComparison.OrdinalIgnoreCase))
+            {
+                DetailNeverCloseSteamCheck.Visibility = Visibility.Visible;
+                DetailNeverCloseSteamCheck.IsChecked = _settings.NeverCloseSteamGameKeys.Contains(gameKey, StringComparer.OrdinalIgnoreCase);
+            }
+            else
+            {
+                DetailNeverCloseSteamCheck.Visibility = Visibility.Collapsed;
+            }
+            _populatingDetailOptions = false;
+
+            // Histórico filtrado deste jogo
+            DetailSessionsPanel.Children.Clear();
+            if (sessions.Count == 0)
+            {
+                DetailSessionsPanel.Children.Add(new TextBlock
+                {
+                    Text = "Nenhuma sessão registrada para este jogo ainda.",
+                    Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                    FontSize = 12.5,
+                    Margin = new Thickness(0, 6, 0, 6)
+                });
+                return;
+            }
+
+            foreach (var session in sessions)
+            {
+                bool isEditing = string.Equals(_editingDetailSessionId, session.Id, StringComparison.OrdinalIgnoreCase);
+                var row = new Border
+                {
+                    Margin = new Thickness(0, 0, 0, 6),
+                    Padding = new Thickness(10, 8, 10, 8),
+                    CornerRadius = new CornerRadius(8),
+                    Background = new SolidColorBrush(Color.FromRgb(22, 27, 34)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(48, 54, 61)),
+                    BorderThickness = new Thickness(1)
+                };
+
+                var stack = new StackPanel();
+                var top = new DockPanel();
+                string info = $"{session.TimeRangeDisplay}  •  {session.DurationDisplay}";
+                if (session.IsLiveSession)
+                    info += "  •  AO VIVO";
+                if (!string.IsNullOrWhiteSpace(session.Note))
+                    info += $"  •  {session.Note}";
+
+                top.Children.Add(new TextBlock
+                {
+                    Text = info,
+                    FontSize = 12,
+                    Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+
+                var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                DockPanel.SetDock(btns, Dock.Right);
+
+                var editBtn = new Button
+                {
+                    Content = isEditing ? "Cancelar" : "Editar",
+                    Style = (Style)FindResource("ActionButtonStyle"),
+                    MinHeight = 28,
+                    Padding = new Thickness(9, 3, 9, 3),
+                    FontSize = 11.5
+                };
+                editBtn.Click += (_, __) =>
+                {
+                    _editingDetailSessionId = isEditing ? null : session.Id;
+                    RenderGameDetailsContent();
+                };
+                btns.Children.Add(editBtn);
+
+                var delBtn = new Button
+                {
+                    Content = "Excluir",
+                    Style = (Style)FindResource("ActionButtonStyle"),
+                    MinHeight = 28,
+                    Padding = new Thickness(9, 3, 9, 3),
+                    FontSize = 11.5
+                };
+                delBtn.Click += (_, __) =>
+                {
+                    if (session.ActiveSeconds > 900)
+                    {
+                        var confirm = MessageBox.Show(
+                            $"Excluir a sessão de {session.DurationDisplay}?",
+                            "Confirmar exclusão",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Question);
+                        if (confirm != MessageBoxResult.Yes)
+                            return;
+                    }
+                    _playtime.DeleteSession(session.Id);
+                    _editingDetailSessionId = null;
+                    DetailStatusText.Text = "Sessão removida e total recalculado.";
+                    RenderGameDetailsContent();
+                };
+                btns.Children.Add(delBtn);
+
+                top.Children.Add(btns);
+                stack.Children.Add(top);
+
+                if (isEditing)
+                {
+                    var editRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                    editRow.Children.Add(new TextBlock { Text = "Minutos:", Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+                    var minBox = new TextBox
+                    {
+                        Width = 68,
+                        Text = Math.Max(0, Math.Round(session.ActiveSeconds / 60.0)).ToString(),
+                        Padding = new Thickness(5, 3, 5, 3),
+                        Margin = new Thickness(0, 0, 10, 0),
+                        Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+                        Foreground = Brushes.White,
+                        BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105))
+                    };
+                    editRow.Children.Add(minBox);
+
+                    editRow.Children.Add(new TextBlock { Text = "Nota:", Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+                    var noteBox = new TextBox
+                    {
+                        Width = 220,
+                        Text = session.Note,
+                        Padding = new Thickness(5, 3, 5, 3),
+                        Margin = new Thickness(0, 0, 10, 0),
+                        Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+                        Foreground = Brushes.White,
+                        BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105))
+                    };
+                    editRow.Children.Add(noteBox);
+
+                    var saveBtn = new Button
+                    {
+                        Content = "Salvar",
+                        Style = (Style)FindResource("PrimaryButtonStyle"),
+                        MinHeight = 28,
+                        Padding = new Thickness(10, 3, 10, 3),
+                        FontSize = 11.5
+                    };
+                    saveBtn.Click += (_, __) =>
+                    {
+                        if (!double.TryParse(minBox.Text.Replace(',', '.'), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double mins) || mins < 0)
+                        {
+                            DetailStatusText.Text = "Informe minutos válidos (>= 0).";
+                            return;
+                        }
+                        long secs = (long)Math.Round(mins * 60);
+                        _playtime.UpdateSession(session.Id, secs, noteBox.Text);
+                        _editingDetailSessionId = null;
+                        DetailStatusText.Text = $"Sessão atualizada para {PlaySessionRecord.FormatDuration(secs)}.";
+                        RenderGameDetailsContent();
+                    };
+                    editRow.Children.Add(saveBtn);
+                    stack.Children.Add(editRow);
+                }
+
+                row.Child = stack;
+                DetailSessionsPanel.Children.Add(row);
+            }
+        }
+
+        private async void OnDetailPlayClick(object sender, RoutedEventArgs e)
+        {
+            if (_selectedDetailGame == null)
+                return;
+
+            var paused = FindPausedSlotForGame(_selectedDetailGame);
+            if (paused != null)
+            {
+                await ResumeSlotAsync(paused.SlotNumber);
+            }
+            else
+            {
+                LaunchGameItem(_selectedDetailGame);
+            }
+        }
+
+        private void OnDetailPinClick(object sender, RoutedEventArgs e)
+        {
+            if (_selectedDetailGame == null)
+                return;
+
+            var game = _selectedDetailGame;
+            var existingPin = _settings.PinnedGames.FirstOrDefault(p =>
+                string.Equals(p.Id, game.Id, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(game.LaunchTarget) &&
+                 string.Equals(p.LaunchTarget, game.LaunchTarget, StringComparison.OrdinalIgnoreCase)));
+
+            if (existingPin != null || game.IsPinned)
+            {
+                if (existingPin != null)
+                    _settings.PinnedGames.Remove(existingPin);
+                game.IsPinned = false;
+                DetailStatusText.Text = $"'{game.Name}' desafixado.";
+            }
+            else
+            {
+                _settings.PinnedGames.Add(new InstalledGame
+                {
+                    Id = game.Id,
+                    ProductId = game.ProductId,
+                    Name = game.Name,
+                    Store = game.Store,
+                    LaunchTarget = game.LaunchTarget,
+                    Arguments = game.Arguments,
+                    WorkingDirectory = game.WorkingDirectory,
+                    InstallLocation = game.InstallLocation,
+                    ExecutablePath = game.ExecutablePath,
+                    CoverImagePath = game.CoverImagePath,
+                    IconImagePath = game.IconImagePath,
+                    ArtworkSource = game.ArtworkSource,
+                    IsPinned = true
+                });
+                game.IsPinned = true;
+                DetailStatusText.Text = $"'{game.Name}' fixado na biblioteca.";
+            }
+
+            _settings.Save();
+            RenderGameDetailsContent();
+            RenderStoreTabs();
+            ApplyLibraryFilter();
+        }
+
+        private async void OnDetailFetchCoverClick(object sender, RoutedEventArgs e)
+        {
+            if (_selectedDetailGame == null)
+                return;
+
+            var game = _selectedDetailGame;
+            DetailFetchCoverButton.IsEnabled = false;
+            DetailStatusText.Text = "Buscando capa na Web...";
+            try
+            {
+                string? path = await WebCoverService.FetchAndCacheCoverAsync(game, _settings, forceRefresh: true);
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    game.CoverImagePath = path;
+                    game.ArtworkSource = "Web";
+                    string gameKey = PlaytimeTrackerService.BuildGameKey(game);
+                    _settings.CustomCoverOverrides.Remove(gameKey);
+                    _settings.CustomCoverOverrides.Remove(game.Id);
+                    _settings.Save();
+                    DetailStatusText.Text = "Capa atualizada com sucesso via Web!";
+                    RenderGameDetailsContent();
+                }
+                else
+                {
+                    DetailStatusText.Text = "Nenhuma capa encontrada automaticamente na Web. Use 'Escolher capa...' para selecionar um arquivo local.";
+                }
+            }
+            finally
+            {
+                DetailFetchCoverButton.IsEnabled = true;
+            }
+        }
+
+        private void OnDetailCustomCoverClick(object sender, RoutedEventArgs e)
+        {
+            if (_selectedDetailGame == null)
+                return;
+
+            using var dialog = new System.Windows.Forms.OpenFileDialog
+            {
+                Title = $"Escolher capa para {_selectedDetailGame.Name}",
+                Filter = "Imagens|*.jpg;*.jpeg;*.png;*.webp"
+            };
+
+            if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK || string.IsNullOrWhiteSpace(dialog.FileName))
+                return;
+
+            try
+            {
+                string coversDir = AppPaths.CoversDirectory;
+                Directory.CreateDirectory(coversDir);
+                string ext = Path.GetExtension(dialog.FileName).ToLowerInvariant();
+                string baseName = GameArtworkResolver.BuildCoverCacheBaseName(_selectedDetailGame);
+                string destPath = Path.Combine(coversDir, $"{baseName}_custom{ext}");
+                File.Copy(dialog.FileName, destPath, overwrite: true);
+
+                string gameKey = PlaytimeTrackerService.BuildGameKey(_selectedDetailGame);
+                _settings.CustomCoverOverrides[gameKey] = destPath;
+                _settings.Save();
+
+                _selectedDetailGame.CoverImagePath = destPath;
+                _selectedDetailGame.ArtworkSource = "Personalizada";
+                DetailStatusText.Text = "Capa personalizada salva em .\\data\\covers.";
+                RenderGameDetailsContent();
+            }
+            catch (Exception ex)
+            {
+                DetailStatusText.Text = $"Erro ao salvar capa personalizada: {ex.Message}";
+            }
+        }
+
+        private void OnDetailOpenFolderClick(object sender, RoutedEventArgs e)
+        {
+            if (_selectedDetailGame == null)
+                return;
+
+            string? folder = !string.IsNullOrWhiteSpace(_selectedDetailGame.InstallLocation) && Directory.Exists(_selectedDetailGame.InstallLocation)
+                ? _selectedDetailGame.InstallLocation
+                : Path.GetDirectoryName(_selectedDetailGame.ExecutablePath);
+
+            if (!string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder))
+            {
+                Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
+            }
+        }
+
+        private void OnDetailToggleHideClick(object sender, RoutedEventArgs e)
+        {
+            if (_selectedDetailGame == null)
+                return;
+
+            var game = _selectedDetailGame;
+            bool isHidden = _settings.HiddenGameIds.Contains(game.Id, StringComparer.OrdinalIgnoreCase);
+            if (isHidden)
+            {
+                _settings.HiddenGameIds.RemoveAll(id => string.Equals(id, game.Id, StringComparison.OrdinalIgnoreCase));
+                _settings.Save();
+                DetailStatusText.Text = $"'{game.Name}' voltou a aparecer na biblioteca.";
+                RenderGameDetailsContent();
+            }
+            else
+            {
+                _settings.HiddenGameIds.Add(game.Id);
+                _settings.Save();
+                CloseGameDetailsModal();
+                StatusText.Text = $"'{game.Name}' ocultado. Você pode reexibi-lo na aba 'Ocultos'.";
+            }
+        }
+
+        private void OnDetailNeverCloseSteamChanged(object sender, RoutedEventArgs e)
+        {
+            if (_populatingDetailOptions || _selectedDetailGame == null)
+                return;
+
+            string gameKey = PlaytimeTrackerService.BuildGameKey(_selectedDetailGame);
+            bool keepOpen = DetailNeverCloseSteamCheck.IsChecked == true;
+            _settings.NeverCloseSteamGameKeys.RemoveAll(k => string.Equals(k, gameKey, StringComparison.OrdinalIgnoreCase));
+            if (keepOpen)
+                _settings.NeverCloseSteamGameKeys.Add(gameKey);
+            _settings.Save();
+            DetailStatusText.Text = keepOpen
+                ? "Exceção salva: a Steam permanecerá aberta ao pausar este jogo."
+                : "Exceção removida: este jogo seguirá a opção global de Steam.";
+        }
+
+        private void OnDetailToggleManualSessionClick(object sender, RoutedEventArgs e)
+        {
+            DetailManualSessionPanel.Visibility = DetailManualSessionPanel.Visibility == Visibility.Visible
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+
+        private void OnDetailSaveManualSessionClick(object sender, RoutedEventArgs e)
+        {
+            if (_selectedDetailGame == null)
+                return;
+
+            if (!double.TryParse(DetailManualMinutesBox.Text.Replace(',', '.'), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double mins) || mins <= 0)
+            {
+                DetailStatusText.Text = "Informe minutos maiores que zero.";
+                return;
+            }
+
+            long secs = (long)Math.Round(mins * 60);
+            _playtime.AddManualSession(_selectedDetailGame, secs, DetailManualNoteBox.Text);
+            DetailManualNoteBox.Text = string.Empty;
+            DetailManualSessionPanel.Visibility = Visibility.Collapsed;
+            DetailStatusText.Text = $"Sessão manual adicionada ({PlaySessionRecord.FormatDuration(secs)}).";
+            RenderGameDetailsContent();
+        }
+
+        private void OnCloseGameDetailsClick(object sender, RoutedEventArgs e) => CloseGameDetailsModal();
+        private void OnGameDetailsBackdropClick(object sender, MouseButtonEventArgs e) => CloseGameDetailsModal();
+
+        // ==============================
+        // Navegação pelo controle
+        // ==============================
         public void HandleGamepadDirection(GamepadDirection dir)
         {
-            if (_isSettingsOpen)
+            if (_isSettingsOpen || _isAboutOpen || _isGameDetailsOpen)
                 return;
 
             if (_isHistoryOpen)
@@ -977,8 +1617,18 @@ namespace PcQuickResume.UI
 
         public async void HandleGamepadA()
         {
-            if (_isSettingsOpen || _isHistoryOpen)
+            if (_isSettingsOpen || _isHistoryOpen || _isAboutOpen)
                 return;
+
+            if (_isGameDetailsOpen && _selectedDetailGame != null)
+            {
+                var paused = FindPausedSlotForGame(_selectedDetailGame);
+                if (paused != null)
+                    await ResumeSlotAsync(paused.SlotNumber);
+                else
+                    LaunchGameItem(_selectedDetailGame);
+                return;
+            }
 
             if (_focusInSlots)
             {
@@ -988,21 +1638,27 @@ namespace PcQuickResume.UI
             }
             else if (_selectedGameIndex >= 0 && _selectedGameIndex < _filteredGames.Count)
             {
-                LaunchGameItem(_filteredGames[_selectedGameIndex]);
+                OpenGameDetailsModal(_filteredGames[_selectedGameIndex]);
             }
         }
 
         public async void HandleGamepadX()
         {
-            if (_isSettingsOpen || _isHistoryOpen)
+            if (_isSettingsOpen || _isHistoryOpen || _isAboutOpen)
                 return;
+
+            if (_isGameDetailsOpen)
+            {
+                OnDetailPinClick(this, new RoutedEventArgs());
+                return;
+            }
 
             await PauseActiveAsync();
         }
 
         public void HandleGamepadY()
         {
-            if (_isSettingsOpen)
+            if (_isSettingsOpen || _isAboutOpen || _isGameDetailsOpen)
                 return;
 
             if (_isHistoryOpen)
@@ -1024,15 +1680,20 @@ namespace PcQuickResume.UI
 
         public void HandleGamepadTab(int delta)
         {
-            if (_isSettingsOpen || _isHistoryOpen)
+            if (_isSettingsOpen || _isHistoryOpen || _isAboutOpen || _isGameDetailsOpen || _storeTabs.Count == 0)
                 return;
 
-            _selectedTabIndex = (_selectedTabIndex + delta + _storeTabs.Length) % _storeTabs.Length;
+            int idx = _storeTabs.FindIndex(t => string.Equals(t.Key, _selectedTabKey, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+                idx = 0;
+
+            idx = (idx + delta + _storeTabs.Count) % _storeTabs.Count;
+            _selectedTabKey = _storeTabs[idx].Key;
             _selectedGameIndex = 0;
             RenderStoreTabs();
             ApplyLibraryFilter();
-            if (_selectedTabIndex >= 0 && _selectedTabIndex < StoreTabsPanel.Children.Count &&
-                StoreTabsPanel.Children[_selectedTabIndex] is FrameworkElement fe)
+            if (idx >= 0 && idx < StoreTabsPanel.Children.Count &&
+                StoreTabsPanel.Children[idx] is FrameworkElement fe)
             {
                 fe.BringIntoView();
             }
@@ -1109,18 +1770,58 @@ namespace PcQuickResume.UI
             _settings.SwapConfirmCancelButtons = SwapButtonsCheck.IsChecked == true;
             _settings.CloseSteamWhenPaused = CloseSteamCheck.IsChecked == true;
             _settings.AutoRestoreKeyboardLayout = AutoRestoreKeyboardCheck.IsChecked == true;
+            _settings.AutoPauseOnRdpConnect = AutoPauseRdpCheck.IsChecked == true;
+            _settings.FetchCoversFromWeb = FetchCoversWebCheck.IsChecked == true;
+            _settings.CheckUpdatesOnStartup = CheckUpdatesStartupCheck.IsChecked == true;
             _settings.Save();
             SwapButtonsChanged?.Invoke(_settings.SwapConfirmCancelButtons);
             UpdatePrompts();
             RenderSlots();
+            RenderStoreTabs();
             ApplyLibraryFilter();
         }
 
-        // Modal Opções & Sistema
+        private void OnOptionHover(object sender, MouseEventArgs e)
+        {
+            if (sender is FrameworkElement fe && fe.Tag is string desc && !string.IsNullOrWhiteSpace(desc))
+            {
+                SettingsHelpText.Text = desc;
+            }
+        }
+
+        private void OnInfoButtonClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement fe && fe.Tag is string desc && !string.IsNullOrWhiteSpace(desc))
+            {
+                SettingsHelpText.Text = desc;
+            }
+        }
+
+        private void OnSaveSteamGridDbKeyClick(object sender, RoutedEventArgs e)
+        {
+            _settings.SteamGridDbApiKey = (SteamGridDbKeyBox.Text ?? string.Empty).Trim();
+            _settings.Save();
+            SettingsHelpText.Text = string.IsNullOrWhiteSpace(_settings.SteamGridDbApiKey)
+                ? "Chave do SteamGridDB removida. O app continuará usando Steam pública e GOG."
+                : "Chave do SteamGridDB salva localmente em .\\data\\settings.json.";
+            StartBackgroundWebCoverFetch();
+        }
+
+        // ==============================
+        // Modal: Opções & Sistema
+        // ==============================
         public void OpenSettingsModal()
         {
+            _isAboutOpen = false;
+            _isGameDetailsOpen = false;
+            _isHistoryOpen = false;
+            AboutModal.Visibility = Visibility.Collapsed;
+            GameDetailsModal.Visibility = Visibility.Collapsed;
+            SessionHistoryModal.Visibility = Visibility.Collapsed;
+
             _isSettingsOpen = true;
             RenderProfileButtons();
+            RenderCustomFoldersList();
             UpdatePrompts();
             SettingsModal.Visibility = Visibility.Visible;
         }
@@ -1167,10 +1868,199 @@ namespace PcQuickResume.UI
             }
         }
 
+        private void RenderCustomFoldersList()
+        {
+            CustomFoldersListPanel.Children.Clear();
+            if (_settings.CustomGameFolders == null || _settings.CustomGameFolders.Count == 0)
+            {
+                CustomFoldersListPanel.Children.Add(new TextBlock
+                {
+                    Text = "Nenhuma pasta extra configurada. Use '+ Adicionar pasta' ou 'Detectar nos discos' para incluir jogos portáteis, recompilados e emuladores.",
+                    Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(4)
+                });
+                return;
+            }
+
+            foreach (string folder in _settings.CustomGameFolders.ToList())
+            {
+                string captured = folder;
+                var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                var removeBtn = new Button
+                {
+                    Content = "Remover",
+                    Style = (Style)FindResource("ActionButtonStyle"),
+                    MinHeight = 26,
+                    Padding = new Thickness(8, 2, 8, 2),
+                    FontSize = 11
+                };
+                removeBtn.Click += (_, __) =>
+                {
+                    _settings.CustomGameFolders.RemoveAll(f => string.Equals(f, captured, StringComparison.OrdinalIgnoreCase));
+                    _settings.Save();
+                    RenderCustomFoldersList();
+                    ReloadLibrary();
+                };
+                DockPanel.SetDock(removeBtn, Dock.Right);
+                row.Children.Add(removeBtn);
+
+                row.Children.Add(new TextBlock
+                {
+                    Text = folder,
+                    Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+
+                CustomFoldersListPanel.Children.Add(row);
+            }
+        }
+
         private void OnOpenSettingsClick(object sender, RoutedEventArgs e) => OpenSettingsModal();
         private void OnCloseSettingsClick(object sender, RoutedEventArgs e) => CloseSettingsModal();
         private void OnSettingsBackdropClick(object sender, MouseButtonEventArgs e) => CloseSettingsModal();
         private void OnModalCardClick(object sender, MouseButtonEventArgs e) => e.Handled = true;
+
+        private void OnDiscoverFoldersClick(object sender, RoutedEventArgs e)
+        {
+            var found = StoreGameScanner.DiscoverCommonFoldersOnDrives();
+            int added = 0;
+            foreach (string dir in found)
+            {
+                if (!_settings.CustomGameFolders.Contains(dir, StringComparer.OrdinalIgnoreCase))
+                {
+                    _settings.CustomGameFolders.Add(dir);
+                    added++;
+                }
+            }
+
+            if (added > 0)
+            {
+                _settings.Save();
+                RenderCustomFoldersList();
+                ReloadLibrary();
+                SettingsHelpText.Text = $"{added} pasta(s) detectada(s) e adicionada(s)! Biblioteca atualizada.";
+            }
+            else
+            {
+                SettingsHelpText.Text = "Nenhuma nova pasta comum de jogos/emuladores encontrada na raiz dos discos.";
+            }
+        }
+
+        // ==============================
+        // Modal: Sobre & Atualizações
+        // ==============================
+        public void OpenAboutModal()
+        {
+            _isSettingsOpen = false;
+            _isGameDetailsOpen = false;
+            _isHistoryOpen = false;
+            SettingsModal.Visibility = Visibility.Collapsed;
+            GameDetailsModal.Visibility = Visibility.Collapsed;
+            SessionHistoryModal.Visibility = Visibility.Collapsed;
+
+            _isAboutOpen = true;
+            AboutDataPathText.Text = AppPaths.DataDirectory;
+            UpdateAboutModalState();
+            AboutModal.Visibility = Visibility.Visible;
+        }
+
+        private void CloseAboutModal()
+        {
+            _isAboutOpen = false;
+            AboutModal.Visibility = Visibility.Collapsed;
+        }
+
+        private void UpdateAboutModalState()
+        {
+            if (_latestUpdateResult != null)
+            {
+                AboutUpdateStatusText.Text = _latestUpdateResult.Message;
+                InstallUpdateButton.Visibility =
+                    _latestUpdateResult.IsUpdateAvailable && !string.IsNullOrWhiteSpace(_latestUpdateResult.DownloadUrl)
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+            }
+        }
+
+        private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+        {
+            CheckUpdateButton.IsEnabled = false;
+            AboutUpdateStatusText.Text = "Consultando GitHub Releases...";
+            try
+            {
+                _latestUpdateResult = await UpdateService.CheckForLatestReleaseAsync();
+                UpdateAboutModalState();
+                if (_latestUpdateResult.IsUpdateAvailable)
+                {
+                    VersionBadgeButton.Content = $"⬆ {_latestUpdateResult.LatestVersion}";
+                    VersionBadgeButton.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                }
+            }
+            finally
+            {
+                CheckUpdateButton.IsEnabled = true;
+            }
+        }
+
+        private async void OnInstallUpdateClick(object sender, RoutedEventArgs e)
+        {
+            if (_latestUpdateResult == null)
+                return;
+
+            InstallUpdateButton.IsEnabled = false;
+            CheckUpdateButton.IsEnabled = false;
+
+            var (ok, msg) = await UpdateService.DownloadAndLaunchUpdaterAsync(
+                _latestUpdateResult,
+                _manager.Slots.Count,
+                progress => Dispatcher.BeginInvoke(() => AboutUpdateStatusText.Text = progress));
+
+            AboutUpdateStatusText.Text = msg;
+            if (ok)
+            {
+                Application.Current.Shutdown();
+            }
+            else
+            {
+                InstallUpdateButton.IsEnabled = true;
+                CheckUpdateButton.IsEnabled = true;
+            }
+        }
+
+        private void OnOpenAboutClick(object sender, RoutedEventArgs e) => OpenAboutModal();
+        private void OnCloseAboutClick(object sender, RoutedEventArgs e) => CloseAboutModal();
+        private void OnAboutBackdropClick(object sender, MouseButtonEventArgs e) => CloseAboutModal();
+
+        private void OnOpenAuthorGitHubClick(object sender, RoutedEventArgs e) => OpenUrl(UpdateService.AuthorProfileUrl);
+        private void OnOpenRepoGitHubClick(object sender, RoutedEventArgs e) => OpenUrl(UpdateService.RepoPageUrl);
+        private void OnOpenReleasesGitHubClick(object sender, RoutedEventArgs e) => OpenUrl(UpdateService.ReleasesPageUrl);
+
+        private void OnOpenDataFolderClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Directory.CreateDirectory(AppPaths.DataDirectory);
+                Process.Start(new ProcessStartInfo { FileName = AppPaths.DataDirectory, UseShellExecute = true });
+            }
+            catch
+            {
+            }
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            }
+            catch
+            {
+            }
+        }
 
         private void OnRestoreKeyboardClick(object sender, RoutedEventArgs e)
         {
@@ -1201,11 +2091,17 @@ namespace PcQuickResume.UI
             };
         }
 
-        // Modal Histórico de Sessões
+        // ==============================
+        // Modal: Histórico de Sessões
+        // ==============================
         public void OpenHistoryModal()
         {
             _isSettingsOpen = false;
+            _isAboutOpen = false;
+            _isGameDetailsOpen = false;
             SettingsModal.Visibility = Visibility.Collapsed;
+            AboutModal.Visibility = Visibility.Collapsed;
+            GameDetailsModal.Visibility = Visibility.Collapsed;
             _isHistoryOpen = true;
             _editingSessionId = null;
             _selectedHistoryIndex = 0;
@@ -1533,7 +2429,7 @@ namespace PcQuickResume.UI
         {
             using var dialog = new System.Windows.Forms.FolderBrowserDialog
             {
-                Description = "Selecione uma pasta contendo jogos avulsos, recompilados ou abandonware",
+                Description = "Selecione uma pasta contendo jogos avulsos, recompilados ou emuladores",
                 UseDescriptionForTitle = true
             };
 
@@ -1544,8 +2440,9 @@ namespace PcQuickResume.UI
                     _settings.CustomGameFolders.Add(dialog.SelectedPath);
                     _settings.Save();
                 }
+                RenderCustomFoldersList();
                 ReloadLibrary();
-                StatusText.Text = $"Pasta adicionada! Biblioteca: {_allGames.Count} jogo(s).";
+                StatusText.Text = $"Pasta adicionada! Biblioteca: {_allGames.Count} item(ns).";
             }
         }
 
@@ -1595,14 +2492,16 @@ namespace PcQuickResume.UI
         private void OnRescanLibraryClick(object sender, RoutedEventArgs e)
         {
             ReloadLibrary();
-            StatusText.Text = $"Biblioteca atualizada: {_allGames.Count} jogo(s) encontrado(s).";
+            StatusText.Text = $"Biblioteca atualizada: {_allGames.Count} item(ns) encontrado(s).";
         }
 
         private void ReloadLibrary()
         {
             _allGames = _scanner.ScanAll(_settings);
             LibraryReloaded?.Invoke(_allGames);
+            RenderStoreTabs();
             ApplyLibraryFilter();
+            StartBackgroundWebCoverFetch();
         }
 
         private void OnWindowKeyDown(object sender, KeyEventArgs e)
@@ -1612,8 +2511,17 @@ namespace PcQuickResume.UI
                 HideOverlay();
                 e.Handled = true;
             }
-            else if (_isSettingsOpen)
+            else if (_isSettingsOpen || _isAboutOpen)
             {
+                return;
+            }
+            else if (_isGameDetailsOpen)
+            {
+                if (e.Key == Key.Enter)
+                {
+                    HandleGamepadA();
+                    e.Handled = true;
+                }
                 return;
             }
             else if (e.Key == Key.Left && !SearchBox.IsFocused)

@@ -12,7 +12,7 @@ if (-not $resolved) {
 }
 
 $taskName = 'PcQuickResume'
-$action = New-ScheduledTaskAction -Execute $resolved.Path
+$action = New-ScheduledTaskAction -Execute $resolved.Path -WorkingDirectory (Split-Path $resolved.Path -Parent)
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0)

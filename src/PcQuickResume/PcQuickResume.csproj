@@ -11,9 +11,18 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>PcQuickResume</AssemblyName>
     <RootNamespace>PcQuickResume</RootNamespace>
-    <Version>0.5.0</Version>
+    <Version>0.6.0</Version>
+    <Authors>Cristian Huff</Authors>
+    <Company>Cristian Huff</Company>
+    <Copyright>Copyright © 2026 Cristian Huff (GPLv3)</Copyright>
+    <RepositoryUrl>https://github.com/CristianHuff/pc-quick-resume</RepositoryUrl>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Description>Utilitário Windows estilo Quick Resume (até 3 jogos pausados) com biblioteca multi-lojas, suporte a Moonlight/Sunshine e proteção de sessão RDP.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="PcQuickResume.Tests" />

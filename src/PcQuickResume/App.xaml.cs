@@ -182,7 +182,7 @@ namespace PcQuickResume
 
         private void SetupTrayIcon()
         {
-            _generatedIcon = CreateTrayIcon();
+            _generatedIcon = LoadAppIcon() ?? CreateTrayIcon();
             var menu = new ContextMenuStrip();
 
             menu.Items.Add("Abrir Overlay Quick Resume (Ctrl+Shift+Q / Ctrl+F9)", null, (_, __) => ShowOverlay());
@@ -229,6 +229,23 @@ namespace PcQuickResume
                 ContextMenuStrip = menu
             };
             _trayIcon.DoubleClick += (_, __) => ToggleOverlay();
+        }
+
+        private static Icon? LoadAppIcon()
+        {
+            try
+            {
+                string? exePath = Environment.ProcessPath;
+                if (!string.IsNullOrWhiteSpace(exePath) && System.IO.File.Exists(exePath))
+                {
+                    return Icon.ExtractAssociatedIcon(exePath);
+                }
+            }
+            catch
+            {
+                // Fallback to generated icon.
+            }
+            return null;
         }
 
         private static Icon CreateTrayIcon()
@@ -368,10 +385,17 @@ namespace PcQuickResume
             _playtime.FinalizeSessionForProcess(slot.ProcessId);
             if (_settings.AutoRestoreKeyboardLayout)
                 _inputGuard.RestoreKeyboardAndCursor(unloadIntrusiveUsLayout: true);
+
             if (_settings.CloseSteamWhenPaused && string.Equals(slot.StoreName, "Steam", StringComparison.OrdinalIgnoreCase))
             {
-                SteamClientController.CloseSteamForPausedSlot(_manager.Slots, _installedGames, out string steamMsg);
-                return steamMsg;
+                bool skipForGame = !string.IsNullOrWhiteSpace(slot.GameKey) &&
+                                   _settings.NeverCloseSteamGameKeys.Contains(slot.GameKey, StringComparer.OrdinalIgnoreCase);
+                if (!skipForGame)
+                {
+                    SteamClientController.CloseSteamForPausedSlot(_manager.Slots, _installedGames, out string steamMsg);
+                    return steamMsg;
+                }
+                return "Steam mantida aberta (exceção configurada para este jogo).";
             }
             return string.Empty;
         }

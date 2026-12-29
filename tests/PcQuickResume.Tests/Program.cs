@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -29,7 +30,11 @@ namespace PcQuickResume.Tests
             RunTest("ParseEpicManifestJson", TestEpicParser);
             RunTest("ParseXboxGameConfigXml & ParseGamingRootFile", TestXboxParser);
             RunTest("GamepadInputService.MapWinMmButtons (DS4 / Switch)", TestWinMmMapping);
-            RunTest("StoreGameScanner.ScanAll + Ludoteca artwork", TestScannerSmoke);
+            RunTest("AppPaths portable data resolution & legacy migration", TestPortablePathsAndMigration);
+            RunTest("WebCoverService title cleanup & JSON parsers", TestWebCoverParsers);
+            RunTest("StoreGameScanner emulator detection & dynamic tabs", TestEmulatorsAndDynamicTabs);
+            RunTest("StoreGameScanner.ScanAll isolated smoke test", TestScannerSmoke);
+            RunTest("UpdateService SemVer & GitHub Releases JSON parser", TestUpdateServiceParser);
             RunTest("PlaytimeTrackerService lifecycle, edit & delete", TestPlaytimeTracker);
             RunTest("SteamClientController utility exclusion", TestSteamUtilityExclusion);
             RunTest("InputGuardService layout detection & preferred accent HKL", TestInputGuard);
@@ -56,7 +61,6 @@ namespace PcQuickResume.Tests
                 ShowInTaskbar = false
             };
 
-            // Aloca ~24 MB para validar redução real de Working Set com EmptyWorkingSet.
             byte[] buffer = new byte[24 * 1024 * 1024];
             for (int i = 0; i < buffer.Length; i += 4096)
                 buffer[i] = 42;
@@ -168,7 +172,6 @@ namespace PcQuickResume.Tests
             Assert(game!.Store == "Xbox", $"Loja inesperada: {game.Store}");
             Assert(game.Name == "Clair Obscur: Expedition 33", $"Nome inesperado: {game.Name}");
 
-            // Testa .GamingRoot binário RGBX + uint32 + UTF-16LE "Xbox\0"
             byte[] header = new byte[] { (byte)'R', (byte)'G', (byte)'B', (byte)'X', 1, 0, 0, 0 };
             byte[] body = System.Text.Encoding.Unicode.GetBytes("Xbox\0");
             byte[] full = header.Concat(body).ToArray();
@@ -178,9 +181,8 @@ namespace PcQuickResume.Tests
 
         private static void TestWinMmMapping()
         {
-            // DualShock 4 (VID 0x054C) usado pelo Sunshine para Nintendo Switch
-            uint ds4Buttons = (1u << 1) | (1u << 4) | (1u << 5); // Cross (A) + L1 + R1
-            var mapped = GamepadInputService.MapWinMmButtons(0x054C, ds4Buttons, 18000); // POV Down
+            uint ds4Buttons = (1u << 1) | (1u << 4) | (1u << 5);
+            var mapped = GamepadInputService.MapWinMmButtons(0x054C, ds4Buttons, 18000);
             Assert(mapped.HasFlag(PcQuickResume.Interop.NativeMethods.XInputButtons.A), "Cross deveria mapear para A");
             Assert(mapped.HasFlag(PcQuickResume.Interop.NativeMethods.XInputButtons.LeftShoulder), "L1 deveria mapear para LeftShoulder");
             Assert(mapped.HasFlag(PcQuickResume.Interop.NativeMethods.XInputButtons.RightShoulder), "R1 deveria mapear para RightShoulder");
@@ -191,25 +193,139 @@ namespace PcQuickResume.Tests
             Assert(!mappedHome.HasFlag(PcQuickResume.Interop.NativeMethods.XInputButtons.DPadUp), "POV neutro não deve disparar DPadUp");
         }
 
+        private static void TestPortablePathsAndMigration()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "PcQuickResumePortableTest-" + Guid.NewGuid().ToString("N"));
+            string fakeBase = Path.Combine(tempRoot, "app");
+            string fakeLocalAppData = Path.Combine(tempRoot, "LocalAppData");
+            string legacyDir = Path.Combine(fakeLocalAppData, "PcQuickResume");
+            Directory.CreateDirectory(fakeBase);
+            Directory.CreateDirectory(legacyDir);
+
+            try
+            {
+                File.WriteAllText(Path.Combine(legacyDir, "settings.json"), "{\"MaxSlots\":3}");
+                File.WriteAllText(Path.Combine(legacyDir, "playtime.json"), "{\"Sessions\":[]}");
+
+                string resolved = AppPaths.ResolveDataDirectory(fakeBase, fakeLocalAppData, migrateLegacy: true);
+                string expected = Path.Combine(fakeBase, "data");
+                Assert(string.Equals(resolved, expected, StringComparison.OrdinalIgnoreCase),
+                    $"Esperava diretório portátil '{expected}', obteve '{resolved}'");
+                Assert(File.Exists(Path.Combine(resolved, "settings.json")), "settings.json deveria ser migrado");
+                Assert(File.Exists(Path.Combine(resolved, "playtime.json")), "playtime.json deveria ser migrado");
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        }
+
+        private static void TestWebCoverParsers()
+        {
+            string cleaned = WebCoverService.CleanSearchTitle("reblue 1.3.1 win amd64");
+            Assert(cleaned == "reblue", $"Esperava 'reblue', obteve '{cleaned}'");
+
+            const string steamJson = @"{
+  ""total"": 2,
+  ""items"": [
+    { ""id"": 1091500, ""name"": ""Cyberpunk 2077"" },
+    { ""id"": 9999999, ""name"": ""Cyberpunk Soundtracks"" }
+  ]
+}";
+            string? appId = WebCoverService.ParseSteamStoreSearchBestAppId(steamJson, "Cyberpunk 2077");
+            Assert(appId == "1091500", $"Esperava AppID 1091500, obteve '{appId}'");
+
+            const string gogJson = @"{
+  ""products"": [
+    { ""title"": ""Warcraft: Orcs & Humans"", ""image"": ""//images.gog-statics.com/abc123"" }
+  ]
+}";
+            string? gogUrl = WebCoverService.ParseGogCatalogBestImageUrl(gogJson, "Warcraft Orcs and Humans");
+            Assert(gogUrl != null && gogUrl.StartsWith("https://images.gog-statics.com/abc123"),
+                $"URL GOG inesperada: '{gogUrl}'");
+        }
+
+        private static void TestEmulatorsAndDynamicTabs()
+        {
+            Assert(StoreGameScanner.TryClassifyEmulatorExecutable(@"E:\Emulators\PCSX2\pcsx2-qt.exe", out string pcsx2) && pcsx2 == "PCSX2",
+                "PCSX2 deveria ser detectado");
+            Assert(StoreGameScanner.TryClassifyEmulatorExecutable(@"C:\RetroArch\retroarch.exe", out string ra) && ra == "RetroArch",
+                "RetroArch deveria ser detectado");
+            Assert(!StoreGameScanner.TryClassifyEmulatorExecutable(@"D:\Games\Hades\Hades.exe", out _),
+                "Jogo comum não deveria ser classificado como emulador");
+
+            var games = new List<InstalledGame>
+            {
+                new InstalledGame { Id = "steam:1", Name = "Game A", Store = "Steam" },
+                new InstalledGame { Id = "steam:2", Name = "Game B", Store = "Steam", IsPinned = true },
+                new InstalledGame { Id = "emu:1", Name = "PCSX2", Store = "Emuladores" },
+                new InstalledGame { Id = "steam:3", Name = "Hidden Game", Store = "Steam" }
+            };
+            var settings = new AppSettings
+            {
+                HiddenGameIds = new List<string> { "steam:3" }
+            };
+
+            var tabs = StoreGameScanner.BuildVisibleStoreTabs(games, settings);
+            Assert(tabs.Any(t => t.Key == "Todos" && t.Label == "Todos (3)"), "Aba Todos deveria contar apenas 3 visíveis");
+            Assert(tabs.Any(t => t.Key == "Fixados" && t.Label == "Fixados (1)"), "Aba Fixados deveria aparecer");
+            Assert(tabs.Any(t => t.Key == "Steam" && t.Label == "Steam (2)"), "Aba Steam deveria contar 2");
+            Assert(tabs.Any(t => t.Key == "Emuladores" && t.Label == "Emuladores (1)"), "Aba Emuladores deveria aparecer");
+            Assert(!tabs.Any(t => t.Key == "Epic"), "Aba Epic (0 jogos) deveria estar oculta");
+            Assert(!tabs.Any(t => t.Key == "GOG"), "Aba GOG (0 jogos) deveria estar oculta");
+            Assert(tabs.Any(t => t.Key == "Ocultos" && t.Label == "Ocultos (1)"), "Aba Ocultos deveria aparecer");
+        }
+
         private static void TestScannerSmoke()
         {
-            var scanner = new StoreGameScanner();
-            var settings = new AppSettings();
-            var games = scanner.ScanAll(settings);
-            Assert(games != null, "ScanAll retornou null");
-            Console.WriteLine($"       -> {games!.Count} jogo(s) detectado(s) localmente.");
-            foreach (var grp in games.GroupBy(g => g.Store).OrderBy(g => g.Key))
+            string tempRoot = Path.Combine(Path.GetTempPath(), "PcQuickResumeScanTest-" + Guid.NewGuid().ToString("N"));
+            string fakeDataDir = Path.Combine(tempRoot, "data");
+            string customRoot = Path.Combine(tempRoot, "Custom");
+            string gameDir = Path.Combine(customRoot, "MyIndieGame");
+            string emuDir = Path.Combine(customRoot, "PCSX2");
+            Directory.CreateDirectory(gameDir);
+            Directory.CreateDirectory(emuDir);
+            try
             {
-                Console.WriteLine($"          {grp.Key}: {grp.Count()}");
+                File.WriteAllBytes(Path.Combine(gameDir, "MyIndieGame.exe"), new byte[128]);
+                File.WriteAllBytes(Path.Combine(emuDir, "pcsx2-qt.exe"), new byte[128]);
+
+                var settings = new AppSettings
+                {
+                    CustomGameFolders = new List<string> { customRoot }
+                };
+                var scanner = new StoreGameScanner();
+                var games = scanner.ScanAll(settings, fakeDataDir);
+
+                Assert(games.Any(g => g.Name == "MyIndieGame" && g.Store == "Local"), "Jogo local dummy deveria ser detectado");
+                Assert(games.Any(g => g.Name == "PCSX2" && g.Store == "Emuladores"), "Emulador dummy deveria ser classificado em Emuladores");
             }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        }
 
-            int withLudoteca = games.Count(g => g.ArtworkSource == "Ludoteca");
-            int withStore = games.Count(g => g.ArtworkSource == "Loja");
-            int withIcon = games.Count(g => g.ArtworkSource == "Ícone");
-            Console.WriteLine($"       -> Capas/Ícones: Ludoteca={withLudoteca}, Loja={withStore}, Ícone={withIcon}, Sem arte={games.Count - withLudoteca - withStore - withIcon}");
+        private static void TestUpdateServiceParser()
+        {
+            const string releaseJson = @"{
+  ""tag_name"": ""v1.0.0"",
+  ""html_url"": ""https://github.com/CristianHuff/pc-quick-resume/releases/tag/v1.0.0"",
+  ""body"": ""Primeira release pública"",
+  ""assets"": [
+    { ""name"": ""PcQuickResume-v1.0.0-win-x64-light.zip"", ""browser_download_url"": ""https://example.com/light.zip"" },
+    { ""name"": ""PcQuickResume-v1.0.0-win-x64-standalone.zip"", ""browser_download_url"": ""https://example.com/standalone.zip"" }
+  ]
+}";
+            var resStandalone = UpdateService.ParseGitHubReleaseJson(releaseJson, new Version(0, 6, 0), isSelfContainedBuild: true);
+            Assert(resStandalone.IsUpdateAvailable, "v1.0.0 deveria ser mais nova que v0.6.0");
+            Assert(resStandalone.AssetName.Contains("standalone"), $"Esperava standalone, obteve '{resStandalone.AssetName}'");
 
-            Assert(games.Any(g => g.Store != "Steam"), "Esperava detectar pelo menos 1 jogo fora da Steam (Xbox/Battle.net/Local).");
-            Assert(withLudoteca + withStore > 0, "Esperava sincronizar capas da Ludoteca ou do cache local da loja.");
+            var resLight = UpdateService.ParseGitHubReleaseJson(releaseJson, new Version(0, 6, 0), isSelfContainedBuild: false);
+            Assert(resLight.AssetName.Contains("light"), $"Esperava light, obteve '{resLight.AssetName}'");
+
+            var resSame = UpdateService.ParseGitHubReleaseJson(releaseJson, new Version(1, 0, 0), isSelfContainedBuild: true);
+            Assert(!resSame.IsUpdateAvailable, "v1.0.0 não deveria indicar update para v1.0.0");
         }
 
         private static void TestPlaytimeTracker()
@@ -240,32 +356,26 @@ namespace PcQuickResume.Tests
                 };
 
                 var noSlots = Array.Empty<SuspendedSlot>();
-                // 3 ticks normais (Console desbloqueado)
                 tracker.TickOneSecond(fgInfo, noSlots, isSessionLocked: false, isConsoleSession: true, _ => true);
                 tracker.TickOneSecond(fgInfo, noSlots, isSessionLocked: false, isConsoleSession: true, _ => true);
                 tracker.TickOneSecond(fgInfo, noSlots, isSessionLocked: false, isConsoleSession: true, _ => true);
                 Assert(tracker.GetTotalSecondsForGame(testGame) == 3, "Esperava 3s após 3 ticks ativos");
 
-                // Bloqueado ou RDP NÃO deve contar
                 tracker.TickOneSecond(fgInfo, noSlots, isSessionLocked: true, isConsoleSession: true, _ => true);
                 tracker.TickOneSecond(fgInfo, noSlots, isSessionLocked: false, isConsoleSession: false, _ => true);
                 Assert(tracker.GetTotalSecondsForGame(testGame) == 3, "Não deve contar tempo com tela bloqueada ou RDP");
 
-                // Pausa no Quick Resume encerra sessão ativa imediatamente
                 var pausedSlots = new[] { new SuspendedSlot { ProcessId = 4242, SlotNumber = 1 } };
                 tracker.TickOneSecond(fgInfo, pausedSlots, isSessionLocked: false, isConsoleSession: true, _ => true);
 
-                // Recarrega do disco (playtime.json)
                 var reloaded = new PlaytimeTrackerService(tempDir);
                 Assert(reloaded.GetTotalSecondsForGame(testGame) == 3, "Persistência playtime.json deveria preservar 3s");
 
-                // Editar duração e nota da sessão
                 var sessions = reloaded.GetAllSessionsSnapshot();
                 Assert(sessions.Count == 1, $"Esperava 1 sessão, obteve {sessions.Count}");
                 Assert(reloaded.UpdateSession(sessions[0].Id, 1800, "Gameplay real"), "UpdateSession falhou");
                 Assert(reloaded.GetTotalSecondsForGame(testGame) == 1800, "Total deveria recalcular para 1800s");
 
-                // Adicionar sessão curta de teste (90s) e limpar testes (< 300s)
                 reloaded.AddManualSession(testGame, 90, "Teste de controle");
                 Assert(reloaded.GetTotalSecondsForGame(testGame) == 1890, "Total deveria somar 1890s");
                 int removed = reloaded.DeleteShortTestSessions(300);
@@ -338,7 +448,6 @@ namespace PcQuickResume.Tests
 
         private static void TestDevicePromptHelper()
         {
-            // Caso real da foto do Nintendo Switch em 1280x720 via Moonlight
             var switchAuto = DevicePromptHelper.ResolveEffectiveProfile("Auto", "Xbox (XInput #0)", 1280, 720);
             Assert(switchAuto == ControlProfileKind.Switch, $"Esperava Switch em 1280x720, obteve {switchAuto}");
 
@@ -376,7 +485,6 @@ namespace PcQuickResume.Tests
             using var child = Process.Start(psi) ?? throw new InvalidOperationException("Falha ao iniciar processo filho");
             try
             {
-                // Aguarda janela estar criada e pronta.
                 IntPtr hwnd = IntPtr.Zero;
                 var waitStart = Stopwatch.StartNew();
                 while (hwnd == IntPtr.Zero && waitStart.ElapsedMilliseconds < 10000)
@@ -419,7 +527,6 @@ namespace PcQuickResume.Tests
                 string persistedFile = Path.Combine(tempDir, "active-slots.json");
                 Assert(File.Exists(persistedFile), "active-slots.json não foi criado.");
 
-                // Testa recuperação anti-órfãos em nova instância do manager.
                 var manager2 = new QuickResumeManager(settings, tempDir);
                 Assert(manager2.Slots.Count == 1, $"Recuperação esperava 1 slot, obteve {manager2.Slots.Count}");
                 Assert(manager2.Slots[0].ProcessId == child.Id, "PID recuperado difere do processo filho.");
