@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -20,8 +22,8 @@ namespace RestPlay.Services
 
     public static class SentryReporter
     {
-        // Optional built-in public DSN (client key only). Empty by default until configured.
-        public const string BuiltInSentryDsn = "";
+        // Public client DSN for the official RestPlay Sentry project (ingestion-only key).
+        public const string BuiltInSentryDsn = "https://519ca8c0b28791c5d06e4594cbcc779d@o4512686474199040.ingest.us.sentry.io/4512686558609408";
 
         private static readonly HttpClient Http = new HttpClient
         {
@@ -101,17 +103,23 @@ namespace RestPlay.Services
             object? exceptionObj = null;
             if (exception != null)
             {
-                exceptionObj = new
+                var chain = new List<Exception>();
+                Exception? current = exception;
+                while (current != null)
                 {
-                    values = new[]
-                    {
-                        new
-                        {
-                            type = exception.GetType().FullName ?? exception.GetType().Name,
-                            value = DiagnosticLogger.Sanitize(exception.Message)
-                        }
-                    }
-                };
+                    chain.Add(current);
+                    current = current.InnerException;
+                }
+                chain.Reverse(); // Sentry expects inner-most first, outer-most last.
+
+                var values = chain.Select(ex => new
+                {
+                    type = ex.GetType().FullName ?? ex.GetType().Name,
+                    value = DiagnosticLogger.Sanitize(ex.Message),
+                    stacktrace = BuildSentryStackTrace(ex)
+                }).ToArray();
+
+                exceptionObj = new { values };
             }
 
             var tags = new Dictionary<string, string>
@@ -129,6 +137,10 @@ namespace RestPlay.Services
                 ["stack_trace"] = exception != null ? DiagnosticLogger.Sanitize(exception.ToString()) : string.Empty
             };
 
+            var breadcrumbs = DiagnosticLogger.GetRecentBreadcrumbs()
+                .Select(b => new { message = b, level = "info" })
+                .ToArray();
+
             var eventPayload = new Dictionary<string, object?>
             {
                 ["event_id"] = eventId,
@@ -137,9 +149,11 @@ namespace RestPlay.Services
                 ["level"] = string.IsNullOrWhiteSpace(level) ? "error" : level.ToLowerInvariant(),
                 ["release"] = $"restplay@{DiagnosticLogger.GetAppVersion()}",
                 ["environment"] = DiagnosticLogger.GetAppVersion().Contains("beta", StringComparison.OrdinalIgnoreCase) ? "beta" : "production",
+                ["sdk"] = new { name = "sentry.dotnet.restplay", version = DiagnosticLogger.GetAppVersion() },
                 ["message"] = safeMessage,
                 ["tags"] = tags,
-                ["extra"] = extra
+                ["extra"] = extra,
+                ["breadcrumbs"] = new { values = breadcrumbs }
             };
             if (exceptionObj != null)
                 eventPayload["exception"] = exceptionObj;
@@ -224,6 +238,41 @@ namespace RestPlay.Services
                 DiagnosticLogger.Warn("Sentry", $"Send exception: {ex.Message}");
                 return new SentrySendResult(false, ex.Message);
             }
+        }
+
+        private static object? BuildSentryStackTrace(Exception ex)
+        {
+            var st = new StackTrace(ex, fNeedFileInfo: true);
+            var rawFrames = st.GetFrames();
+            if (rawFrames == null || rawFrames.Length == 0)
+                return null;
+
+            var frames = new List<Dictionary<string, object?>>(rawFrames.Length);
+            for (int i = rawFrames.Length - 1; i >= 0; i--)
+            {
+                var frame = rawFrames[i];
+                var method = frame.GetMethod();
+                string module = method?.DeclaringType?.FullName ?? string.Empty;
+                string function = method?.Name ?? "unknown";
+                string? fileName = frame.GetFileName();
+                int lineNo = frame.GetFileLineNumber();
+
+                var dict = new Dictionary<string, object?>
+                {
+                    ["function"] = function,
+                    ["module"] = module,
+                    ["in_app"] = module.StartsWith("RestPlay", StringComparison.Ordinal)
+                };
+
+                if (!string.IsNullOrWhiteSpace(fileName))
+                    dict["filename"] = DiagnosticLogger.Sanitize(fileName);
+                if (lineNo > 0)
+                    dict["lineno"] = lineNo;
+
+                frames.Add(dict);
+            }
+
+            return new { frames };
         }
     }
 }

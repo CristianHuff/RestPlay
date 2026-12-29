@@ -4,3 +4,7 @@ obj/
 *.user
 /data/
 data/
+.sentryclirc
+.env
+.env.*
+sentry.properties

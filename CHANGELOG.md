@@ -4,6 +4,18 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.9.0-beta.3] - 2026-12-29
+
+### Adicionado
+
+- **DSN pública oficial do Sentry embutida** (`cristian-huff/restplay`): relatórios de crash e o botão **Enviar ao Sentry** já funcionam por padrão para todos os testadores, sem nenhuma configuração manual.
+- **Stack traces C# nativas e breadcrumbs no `SentryReporter`**: serializa `exception.values[].stacktrace.frames` (ordem inner→outer, `in_app`, arquivo e linha) e os breadcrumbs recentes sem adicionar pacotes NuGet externos.
+- **Símbolos portáteis embutidos (`<DebugType>embedded</DebugType>`) com `<PathMap>`**: releases single-file mantêm números de linha legíveis no Sentry com caminhos relativos (`src/RestPlay/...`), sem expor caminhos locais da máquina de build.
+
+### Alterado
+
+- Rótulo do campo de DSN em `Opções` atualizado para indicar que a DSN padrão já está ativa (`Sentry DSN customizado (opcional — padrão ativo)`).
+
 ## [0.9.0-beta.2] - 2026-12-29
 
 ### Corrigido

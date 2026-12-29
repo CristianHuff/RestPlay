@@ -216,6 +216,7 @@ namespace RestPlay.UI
 
             SettingsDiagHeaderText.Text = Loc.Pick("CONTROLE & DIAGNÓSTICOS", "CONTROLLER & DIAGNOSTICS");
             SendCrashReportsCheck.Content = Loc.Pick("Enviar relatórios de erro automaticamente (Sentry)", "Send crash reports automatically (Sentry)");
+            SentryDsnLabelText.Text = Loc.Pick("Sentry DSN customizado (opcional — padrão ativo):", "Custom Sentry DSN (optional — default active):");
             DiagNoteLabelText.Text = Loc.Pick("Nota (opcional):", "Note (optional):");
             SendSentryButton.Content = Loc.Pick("Enviar ao Sentry", "Send to Sentry");
             ExportDiagZipButton.Content = Loc.Pick("Salvar diagnóstico (.zip)", "Save diagnostic (.zip)");

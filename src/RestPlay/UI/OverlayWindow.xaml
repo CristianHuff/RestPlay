@@ -615,7 +615,7 @@
                                     <CheckBox x:Name="SendCrashReportsCheck" Content="Enviar relatórios de erro automaticamente (Sentry)" Style="{StaticResource ToggleCheckStyle}"
                                               Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" Margin="0,0,0,6" />
                                     <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="Sentry DSN (opcional):" Foreground="#CBD5E1" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" DockPanel.Dock="Left" />
+                                        <TextBlock x:Name="SentryDsnLabelText" Text="Sentry DSN customizado (opcional — padrão ativo):" Foreground="#CBD5E1" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" DockPanel.Dock="Left" />
                                         <Button Content="Salvar DSN" Style="{StaticResource ActionButtonStyle}" MinHeight="28" Padding="10,3" FontSize="11.5" DockPanel.Dock="Right" Click="OnSaveSentryDsnClick" />
                                         <TextBox x:Name="SentryDsnBox" MinHeight="28" Padding="6,3" FontSize="11.5"
                                                  Background="#0F172A" Foreground="White" BorderBrush="#475569" />

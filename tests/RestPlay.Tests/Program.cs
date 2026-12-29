@@ -677,17 +677,33 @@ namespace RestPlay.Tests
             Assert(parsed!.EnvelopeEndpoint == "https://o123456.ingest.sentry.io/api/7890/envelope/", $"Endpoint inesperado: {parsed.EnvelopeEndpoint}");
             Assert(!SentryReporter.TryParseDsn("not-a-dsn", out _), "TryParseDsn deve rejeitar DSN inválida");
 
+            Assert(!string.IsNullOrWhiteSpace(SentryReporter.BuiltInSentryDsn), "BuiltInSentryDsn deve estar configurada");
+            Assert(SentryReporter.TryParseDsn(SentryReporter.BuiltInSentryDsn, out var builtInParsed) && builtInParsed != null,
+                "BuiltInSentryDsn deve ser uma DSN válida");
+
+            Exception sampleEx;
+            try
+            {
+                throw new InvalidOperationException("Frame test");
+            }
+            catch (Exception ex)
+            {
+                sampleEx = ex;
+            }
+
             byte[] envelope = SentryReporter.BuildSentryEnvelopeBytes(
                 parsed,
                 "Test event",
                 "info",
-                null,
+                sampleEx,
                 "sample log line",
                 "note",
                 "{}",
                 out string eventId);
             string envText = System.Text.Encoding.UTF8.GetString(envelope);
             Assert(!string.IsNullOrWhiteSpace(eventId) && envText.Contains("restplay-diagnostic.log"), "Envelope Sentry deve incluir attachment");
+            Assert(envText.Contains("\"stacktrace\"") && envText.Contains("\"frames\"") && envText.Contains("\"in_app\":true"),
+                "Envelope Sentry deve incluir stacktrace simbolizada com frames in_app");
         }
     }
 }
