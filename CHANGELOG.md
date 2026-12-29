@@ -4,6 +4,14 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.8.0] - 2026-12-29
+
+### Adicionado
+
+- **Slots configuráveis + modo `∞ Sem limite` adaptativo**: novo seletor em **`⚙ Opções`** (`1`, `2`, `3 (Padrão)`, `4`, `5`, `6`, `∞ Sem limite`). De `1` a `3` slots mantém a grade larga; com `4+` slots ativa um carrossel horizontal rolável por toque/controle; no modo `∞ Sem limite` exibe apenas os jogos pausados + 1 card **`+ Novo slot`**.
+- **Monitoramento de memória virtual (`GlobalMemoryStatusEx`)**: exibe `Commit livre: XX.X GB` no cabeçalho dos slots e bloqueia novas pausas caso a memória virtual livre caia abaixo de `2,5 GB` para evitar falta de memória no Windows.
+- **Três modos de visualização da biblioteca (`Capas`, `Compacto` e `Lista`)**: novo botão **`Vista`** ao lado da ordenação (`LibraryViewMode` persistido em `settings.json`), com linhas detalhadas exibindo miniatura, caminho, badge da loja/emulador, tempo total, quantidade de sessões (`SessionCount`), última vez jogado e botão rápido **`▶`**, além de navegação D-Pad adaptada.
+
 ## [0.7.0] - 2026-12-29
 
 ### Adicionado

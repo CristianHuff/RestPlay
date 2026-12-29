@@ -41,6 +41,7 @@ namespace RestPlay.Tests
             RunTest("InputGuardService layout detection & preferred accent HKL", TestInputGuard);
             RunTest("DevicePromptHelper auto-detection & dynamic glyphs", TestDevicePromptHelper);
             RunTest("LocalizationService live switch (pt-BR / en-US) & MSIX readiness", TestLocalizationAndStoreReadiness);
+            RunTest("Unlimited slots, commit memory info & library view modes", TestUnlimitedSlotsAndViewModes);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -497,6 +498,42 @@ namespace RestPlay.Tests
             finally
             {
                 Loc.SetLanguage("pt-BR");
+            }
+        }
+
+        private static void TestUnlimitedSlotsAndViewModes()
+        {
+            var (availCommit, totalCommit) = RestPlay.Interop.NativeMethods.GetCommitMemoryInfo();
+            Assert(totalCommit > 0, "TotalCommitBytes deveria ser > 0");
+            Assert(availCommit > 0, "AvailCommitBytes deveria ser > 0");
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "RestPlaySlotsModeTest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string settingsPath = Path.Combine(tempDir, "settings.json");
+                var settings = new AppSettings
+                {
+                    MaxSlots = 0,
+                    LibraryViewMode = "List"
+                };
+                Assert(settings.IsUnlimitedSlots, "MaxSlots = 0 deveria ativar IsUnlimitedSlots");
+                settings.Save(settingsPath);
+
+                var loaded = AppSettings.Load(settingsPath);
+                Assert(loaded.MaxSlots == 0 && loaded.IsUnlimitedSlots, "MaxSlots = 0 deveria persistir após Load");
+                Assert(loaded.LibraryViewMode == "List", $"Esperava LibraryViewMode 'List', obteve '{loaded.LibraryViewMode}'");
+
+                var tracker = new PlaytimeTrackerService(tempDir);
+                var game = new InstalledGame { Id = "steam:999", ProductId = "999", Name = "Test Game", Store = "Steam" };
+                tracker.AddManualSession(game, 600, "S1");
+                tracker.AddManualSession(game, 900, "S2");
+                tracker.ApplyStatsToGames(new[] { game });
+                Assert(game.SessionCount == 2, $"Esperava SessionCount == 2, obteve {game.SessionCount}");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
             }
         }
 

@@ -10,6 +10,9 @@ namespace RestPlay.Models
     public sealed class AppSettings
     {
         public int MaxSlots { get; set; } = 3;
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool IsUnlimitedSlots => MaxSlots == 0;
         public string ToggleOverlayHotkey { get; set; } = "Ctrl+Shift+Q / Ctrl+F9";
         public string QuickPauseHotkey { get; set; } = "Ctrl+Shift+P / Ctrl+F10";
         public string EmergencyResumeAllHotkey { get; set; } = "Ctrl+Alt+Shift+R";
@@ -26,6 +29,7 @@ namespace RestPlay.Models
         public string SteamGridDbApiKey { get; set; } = string.Empty;
         public bool CheckUpdatesOnStartup { get; set; } = true;
         public string LibrarySortMode { get; set; } = "Recent";
+        public string LibraryViewMode { get; set; } = "Grid";
         public string ControlProfile { get; set; } = "Auto";
         public string Language { get; set; } = "Auto";
         public List<string> CustomGameFolders { get; set; } = new List<string>();
@@ -92,7 +96,7 @@ namespace RestPlay.Models
                     var loaded = JsonSerializer.Deserialize<AppSettings>(json);
                     if (loaded != null)
                     {
-                        if (loaded.MaxSlots < 1 || loaded.MaxSlots > 6)
+                        if (loaded.MaxSlots < 0 || loaded.MaxSlots > 20)
                             loaded.MaxSlots = 3;
                         loaded.PinnedGames ??= new List<InstalledGame>();
                         loaded.CustomGameFolders ??= new List<string>();
@@ -111,6 +115,8 @@ namespace RestPlay.Models
                         loaded.SteamGridDbApiKey ??= string.Empty;
                         if (string.IsNullOrWhiteSpace(loaded.LibrarySortMode))
                             loaded.LibrarySortMode = "Recent";
+                        if (loaded.LibraryViewMode is not ("Grid" or "Compact" or "List"))
+                            loaded.LibraryViewMode = "Grid";
                         if (string.IsNullOrWhiteSpace(loaded.ControlProfile))
                             loaded.ControlProfile = "Auto";
                         if (string.IsNullOrWhiteSpace(loaded.Language))

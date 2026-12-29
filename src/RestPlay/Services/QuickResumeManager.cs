@@ -38,6 +38,7 @@ namespace RestPlay.Services
         public TrackedWindowInfo? LastActiveGameWindow { get; private set; }
         public IReadOnlyList<SuspendedSlot> Slots => _slots;
         public int MaxSlots => _settings.MaxSlots;
+        public bool IsUnlimitedSlots => _settings.MaxSlots <= 0;
         public bool IsBusy => _operationGate.CurrentCount == 0;
         public event Action? SlotsChanged;
 
@@ -233,8 +234,19 @@ namespace RestPlay.Services
             if (hwnd == IntPtr.Zero || hwnd == _overlayWindowHandle || !NativeMethods.IsWindow(hwnd))
                 return (false, "Nenhuma janela ativa válida selecionada.", null);
 
-            if (_slots.Count >= _settings.MaxSlots)
-                return (false, $"Os {_settings.MaxSlots} slots de Quick Resume já estão ocupados. Retome ou encerre um slot primeiro.", null);
+            if (!IsUnlimitedSlots && _slots.Count >= _settings.MaxSlots)
+                return (false, Loc.Format("Os {0} slots de descanso já estão ocupados. Retome ou encerre um slot primeiro.", "All {0} rest slots are full. Resume or close a slot first.", _settings.MaxSlots), null);
+
+            var (availCommit, _) = NativeMethods.GetCommitMemoryInfo();
+            const ulong minCommitReserveBytes = 2500UL * 1024 * 1024;
+            if (availCommit > 0 && availCommit < minCommitReserveBytes)
+            {
+                double gbFree = availCommit / (1024.0 * 1024.0 * 1024.0);
+                return (false, Loc.Format(
+                    "Memória virtual livre baixa ({0:0.0} GB). Encerre um slot pausado ou amplie o pagefile.sys antes de pausar outro jogo.",
+                    "Low free virtual memory ({0:0.0} GB). Close a paused slot or increase pagefile.sys before freezing another game.",
+                    gbFree), null);
+            }
 
             if (preferredSlotNumber.HasValue && _slots.Any(s => s.SlotNumber == preferredSlotNumber.Value))
                 return (false, $"O Slot {preferredSlotNumber.Value} já está ocupado.", null);
@@ -681,18 +693,17 @@ namespace RestPlay.Services
         {
             if (preferredSlotNumber.HasValue &&
                 preferredSlotNumber.Value >= 1 &&
-                preferredSlotNumber.Value <= _settings.MaxSlots &&
+                (IsUnlimitedSlots || preferredSlotNumber.Value <= _settings.MaxSlots) &&
                 _slots.All(s => s.SlotNumber != preferredSlotNumber.Value))
             {
                 return preferredSlotNumber.Value;
             }
 
-            for (int i = 1; i <= _settings.MaxSlots; i++)
+            for (int i = 1; ; i++)
             {
                 if (_slots.All(s => s.SlotNumber != i))
                     return i;
             }
-            return _slots.Count + 1;
         }
 
         private string InferStoreName(string exePath)

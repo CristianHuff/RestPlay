@@ -294,8 +294,17 @@
                 <TextBlock x:Name="SlotsHintText" Grid.Column="1" Text="RAM despejada no SSD  •  [B ↓] Retomar  •  [X ↑] Encerrar" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" />
             </Grid>
 
-            <!-- Grade 3 Slots -->
-            <UniformGrid x:Name="SlotsGrid" Grid.Row="2" Columns="3" Margin="0,0,0,14" />
+            <!-- Área adaptativa de Slots (grade 1..3 ou carrossel horizontal 4+ / ∞) -->
+            <Grid x:Name="SlotsHostGrid" Grid.Row="2" Margin="0,0,0,14">
+                <UniformGrid x:Name="SlotsGrid" Columns="3" Visibility="Visible" />
+                <ScrollViewer x:Name="SlotsCarouselScrollViewer"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Disabled"
+                              PanningMode="HorizontalOnly"
+                              Visibility="Collapsed">
+                    <StackPanel x:Name="SlotsCarouselPanel" Orientation="Horizontal" Margin="0,0,0,4" />
+                </ScrollViewer>
+            </Grid>
 
             <!-- Biblioteca multi-lojas -->
             <Grid Grid.Row="3">
@@ -328,6 +337,8 @@
                                  Background="#161B22" Foreground="#F1F5F9" BorderBrush="#30363D"
                                  BorderThickness="1" TextChanged="OnSearchTextChanged"
                                  ToolTip="Filtrar jogos instalados" />
+                        <Button x:Name="ViewModeButton" Content="Vista: Capas" Style="{StaticResource ActionButtonStyle}"
+                                MinHeight="34" Padding="10,5" FontSize="12" Click="OnCycleViewModeClick" />
                         <Button x:Name="SortModeButton" Content="Recentes" Style="{StaticResource ActionButtonStyle}"
                                 MinHeight="34" Padding="10,5" FontSize="12" Click="OnCycleSortModeClick" />
                         <Button Content="Atualizar" Style="{StaticResource ActionButtonStyle}"
@@ -339,7 +350,10 @@
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
                               PanningMode="VerticalOnly">
-                    <WrapPanel x:Name="LibraryWrapPanel" Orientation="Horizontal" />
+                    <Grid>
+                        <WrapPanel x:Name="LibraryWrapPanel" Orientation="Horizontal" />
+                        <StackPanel x:Name="LibraryListPanel" Visibility="Collapsed" Margin="0,0,6,0" />
+                    </Grid>
                 </ScrollViewer>
             </Grid>
 
@@ -508,6 +522,10 @@
                             <!-- Seletor de perfil -->
                             <TextBlock x:Name="SettingsProfileHeaderText" Text="PERFIL DE CONTROLE / BOTÕES" FontSize="12" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,6" />
                             <WrapPanel x:Name="ProfileButtonsPanel" Margin="0,0,0,10" />
+
+                            <!-- Seletor de quantidade de slots -->
+                            <TextBlock x:Name="SettingsSlotsLimitHeaderText" Text="QUANTIDADE DE SLOTS DE DESCANSO" FontSize="12" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,6" />
+                            <WrapPanel x:Name="SlotsLimitButtonsPanel" Margin="0,0,0,10" />
 
                             <!-- Guia de atalhos do perfil atual -->
                             <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="0,0,0,12">

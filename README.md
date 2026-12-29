@@ -10,7 +10,8 @@ Utilitário leve, gratuito e de código aberto (**GNU GPLv3**) para Windows (C# 
 
 ### Recursos principais
 
-- **Até 3 slots de descanso** com miniatura capturada antes de pausar, salvamento no slot vazio clicado e modal escuro de confirmação para retomada ou **Swap** entre jogos.
+- **Slots configuráveis e modo `∞ Sem limite`** com miniatura capturada antes de pausar, carrossel horizontal adaptativo para `4+` slots, indicador de memória virtual livre (`GlobalMemoryStatusEx`), salvamento no slot vazio clicado e modal escuro de confirmação para retomada ou **Swap**.
+- **3 modos de visualização da biblioteca**: **`Capas`** (vitrine), **`Compacto`** (ícones menores) e **`Lista`** (dados completos com caminho, loja, tempo, sessões, última vez e botão rápido **`▶`**).
 - **Sequência segura e assíncrona de pausa**: remove `Topmost`, libera o cursor (`ClipCursor`), minimiza (`ShowWindowAsync`) e oculta da barra de tarefas, congela threads (`NtSuspendProcess`) e despeja a RAM do jogo para o SSD (`EmptyWorkingSet`) sem travar a interface.
 - **Multilíngue ao vivo (`pt-BR` / `en-US`)**: escolha `Auto`, `Português (BR)` ou `English` em **`⚙ Opções`** sem precisar reiniciar o app.
 - **Armazenamento portátil (`.\data\`)**: configurações, histórico de sessões, capas em cache, atalhos, slots ativos e atualizações ficam em `.\data\` (com fallback automático para `%LOCALAPPDATA%\RestPlay` quando empacotado em **Microsoft Store / MSIX** ou em pasta somente-leitura).
@@ -38,7 +39,8 @@ Lightweight, free, open-source (**GNU GPLv3**) Windows utility (C# / .NET 9, zer
 
 ### Key features
 
-- **Up to 3 rest slots** with pre-pause thumbnail capture, click any empty slot to save directly into it, and a dark confirmation / **Swap** modal before resuming.
+- **Configurable slots & `∞ Unlimited` mode** with pre-pause thumbnail capture, adaptive horizontal carousel for `4+` slots, free commit memory readout (`GlobalMemoryStatusEx`), click any empty slot to save directly into it, and a dark confirmation / **Swap** modal before resuming.
+- **3 library view modes**: **`Covers`** (showcase), **`Compact`** (smaller icons), and **`List`** (full details with path, store, playtime, session count, last played and quick **`▶`** button).
 - **Safe, non-blocking pause pipeline**: removes `Topmost`, unlocks cursor (`ClipCursor`), minimizes asynchronously (`ShowWindowAsync`), hides from taskbar, suspends threads (`NtSuspendProcess`), and trims working set RAM to SSD (`EmptyWorkingSet`).
 - **Live multilingual UI (`en-US` / `pt-BR`)**: switch between `Auto`, `Português (BR)` and `English` inside **`⚙ Settings`** without restarting.
 - **Portable storage (`.\data\`)**: settings, playtime history, cached covers, shortcuts, active slots, and updates stay inside `.\data\` (automatically falling back to `%LOCALAPPDATA%\RestPlay` when packaged for the **Microsoft Store / MSIX** or inside a read-only directory).

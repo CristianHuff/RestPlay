@@ -24,6 +24,9 @@ namespace RestPlay.Models
         public long TotalPlayedSeconds { get; set; }
 
         [JsonIgnore]
+        public int SessionCount { get; set; }
+
+        [JsonIgnore]
         public DateTime? LastPlayedUtc { get; set; }
 
         [JsonIgnore]

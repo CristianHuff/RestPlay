@@ -179,6 +179,44 @@ namespace RestPlay.Interop
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        public struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        public static (ulong AvailCommitBytes, ulong TotalCommitBytes) GetCommitMemoryInfo()
+        {
+            try
+            {
+                var mem = new MEMORYSTATUSEX
+                {
+                    dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>()
+                };
+                if (GlobalMemoryStatusEx(ref mem))
+                {
+                    return (mem.ullAvailPageFile, mem.ullTotalPageFile);
+                }
+            }
+            catch
+            {
+                // Best effort.
+            }
+            return (0, 0);
+        }
+
         [DllImport("kernel32.dll")]
         public static extern uint WTSGetActiveConsoleSessionId();
 

@@ -420,11 +420,31 @@ namespace RestPlay.Services
             return CloneRecord(record, isLive: false);
         }
 
+        public int GetSessionCountForGame(InstalledGame game)
+        {
+            if (game == null)
+                return 0;
+
+            string key = BuildGameKey(game);
+            lock (_sync)
+            {
+                int count = _db.Sessions.Count(s => string.Equals(s.GameKey, key, StringComparison.OrdinalIgnoreCase));
+                if (_activeSession != null &&
+                    _activeSession.ActiveSeconds > 0 &&
+                    string.Equals(_activeSession.GameKey, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    count++;
+                }
+                return count;
+            }
+        }
+
         public void ApplyStatsToGames(IEnumerable<InstalledGame> games)
         {
             foreach (var game in games)
             {
                 game.TotalPlayedSeconds = GetTotalSecondsForGame(game);
+                game.SessionCount = GetSessionCountForGame(game);
                 game.LastPlayedUtc = GetLastPlayedUtcForGame(game);
             }
         }

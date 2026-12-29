@@ -33,6 +33,8 @@ namespace RestPlay.UI
         private bool _focusInSlots = true;
         private int _selectedSlotIndex;
         private int _selectedGameIndex;
+        private readonly List<int> _renderedSlotNumbers = new List<int>();
+        private readonly List<Border> _renderedSlotBorders = new List<Border>();
 
         // Responsividade e dispositivo
         private bool _isCompactLayout;
@@ -108,10 +110,12 @@ namespace RestPlay.UI
             CheckUpdatesStartupCheck.IsChecked = _settings.CheckUpdatesOnStartup;
             SteamGridDbKeyBox.Text = _settings.SteamGridDbApiKey ?? string.Empty;
             UpdateSortButtonText();
+            UpdateViewModeButtonText();
             _initializingOptions = false;
 
             AttachDragScroll(LibraryScrollViewer, Orientation.Vertical);
             AttachDragScroll(StoreTabsScrollViewer, Orientation.Horizontal);
+            AttachDragScroll(SlotsCarouselScrollViewer, Orientation.Horizontal);
             AttachDragScroll(HistoryScrollViewer, Orientation.Vertical);
             AttachDragScroll(GameDetailsScrollViewer, Orientation.Vertical);
             AttachDragScroll(SettingsScrollViewer, Orientation.Vertical);
@@ -186,6 +190,7 @@ namespace RestPlay.UI
                 "Configure language, button profile, preferences, folders and system actions.");
             SettingsLanguageHeaderText.Text = Loc.Pick("IDIOMA / LANGUAGE", "LANGUAGE / IDIOMA");
             SettingsProfileHeaderText.Text = Loc.Pick("PERFIL DE CONTROLE / BOTÕES", "CONTROLLER / BUTTON PROFILE");
+            SettingsSlotsLimitHeaderText.Text = Loc.Pick("QUANTIDADE DE SLOTS DE DESCANSO", "REST SLOTS LIMIT");
 
             HideUtilitiesCheck.Content = Loc.Pick("Ocultar utilitários VR/Tools", "Hide VR/Tools utilities");
             SwapButtonsCheck.Content = Loc.Pick("Inverter A↔B (confirmar no A direito)", "Swap A↔B (confirm on right A)");
@@ -200,12 +205,14 @@ namespace RestPlay.UI
                 "Lightweight, free open-source Windows utility inspired by console rest mode (PS5 / Switch). Freeze long offline games without free saves and free up CPU/GPU/RAM for multitasking — with Sunshine/Moonlight and RDP support.");
 
             UpdateSortButtonText();
+            UpdateViewModeButtonText();
             UpdatePrompts();
 
             if (_isSettingsOpen)
             {
                 RenderLanguageButtons();
                 RenderProfileButtons();
+                RenderSlotsLimitButtons();
             }
             if (_isAboutOpen)
             {
@@ -449,6 +456,13 @@ namespace RestPlay.UI
             PauseActiveButton.Content = isKeyboard ? "Pausar (Ctrl+Shift+P)" : $"{_currentPrompts.Pause} Pausar";
             CloseOverlayButton.Content = $"{_currentPrompts.Cancel} Fechar";
             ShoulderHintText.Text = isKeyboard ? "Lojas:" : _currentPrompts.Shoulders;
+            var (availCommit, _) = NativeMethods.GetCommitMemoryInfo();
+            string commitPart = availCommit > 0
+                ? $"  •  {Loc.Format("Commit livre: {0:0.0} GB", "Free commit: {0:0.0} GB", availCommit / (1024.0 * 1024.0 * 1024.0))}"
+                : string.Empty;
+            string slotsModeSuffix = _settings.IsUnlimitedSlots ? " (∞)" : string.Empty;
+            SlotsTitleText.Text = $"{Loc.Pick("SLOTS DE DESCANSO", "REST SLOTS")}{slotsModeSuffix}{commitPart}";
+
             SlotsHintText.Text = isKeyboard
                 ? (_isCompactLayout
                     ? "[Enter] Retomar  •  Encerrar"
@@ -611,28 +625,72 @@ namespace RestPlay.UI
         private void RenderSlots()
         {
             SlotsGrid.Children.Clear();
-            bool allEmpty = _manager.Slots.Count == 0;
-            bool compactEmptySlots = _isCompactLayout && allEmpty;
-            double thumbHeight = _isCompactLayout ? 82 : 108;
-            double emptyHeight = compactEmptySlots ? 66 : (_isCompactLayout ? 104 : 112);
+            SlotsCarouselPanel.Children.Clear();
+            _renderedSlotNumbers.Clear();
+            _renderedSlotBorders.Clear();
 
-            for (int i = 0; i < _settings.MaxSlots; i++)
+            int nextFreeSlotNum = 1;
+            while (_manager.Slots.Any(s => s.SlotNumber == nextFreeSlotNum))
+                nextFreeSlotNum++;
+
+            if (_settings.IsUnlimitedSlots)
             {
-                int slotNumber = i + 1;
+                foreach (var s in _manager.Slots.OrderBy(s => s.SlotNumber))
+                    _renderedSlotNumbers.Add(s.SlotNumber);
+                _renderedSlotNumbers.Add(nextFreeSlotNum);
+            }
+            else
+            {
+                int limit = Math.Max(1, _settings.MaxSlots);
+                var set = new SortedSet<int>(Enumerable.Range(1, limit));
+                foreach (var s in _manager.Slots)
+                    set.Add(s.SlotNumber);
+                _renderedSlotNumbers.AddRange(set);
+            }
+
+            if (_selectedSlotIndex >= _renderedSlotNumbers.Count)
+                _selectedSlotIndex = Math.Max(0, _renderedSlotNumbers.Count - 1);
+
+            bool useCarousel = _renderedSlotNumbers.Count > 3;
+            bool compactUnlimitedEmpty = _settings.IsUnlimitedSlots && _manager.Slots.Count == 0;
+            bool allEmpty = _manager.Slots.Count == 0;
+            bool compactEmptySlots = (_isCompactLayout && allEmpty) || compactUnlimitedEmpty;
+            double thumbHeight = _isCompactLayout ? 82 : 108;
+            double emptyHeight = compactUnlimitedEmpty ? 46 : (compactEmptySlots ? 66 : (_isCompactLayout ? 104 : 112));
+
+            if (useCarousel)
+            {
+                SlotsGrid.Visibility = Visibility.Collapsed;
+                SlotsCarouselScrollViewer.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                SlotsCarouselScrollViewer.Visibility = Visibility.Collapsed;
+                SlotsGrid.Visibility = Visibility.Visible;
+                SlotsGrid.Columns = Math.Max(1, _renderedSlotNumbers.Count);
+            }
+
+            for (int i = 0; i < _renderedSlotNumbers.Count; i++)
+            {
+                int slotNumber = _renderedSlotNumbers[i];
                 var slot = _manager.Slots.FirstOrDefault(s => s.SlotNumber == slotNumber);
                 bool isFocused = _focusInSlots && _selectedSlotIndex == i;
+                bool isDynamicNewSlot = _settings.IsUnlimitedSlots && slot == null;
 
                 var cardBorder = new Border
                 {
-                    Margin = new Thickness(i == 0 ? 0 : 6, 0, i == _settings.MaxSlots - 1 ? 0 : 6, 0),
+                    Width = useCarousel ? (_isCompactLayout ? 256 : 316) : double.NaN,
+                    Margin = useCarousel
+                        ? new Thickness(0, 0, i == _renderedSlotNumbers.Count - 1 ? 0 : 10, 0)
+                        : new Thickness(i == 0 ? 0 : 6, 0, i == _renderedSlotNumbers.Count - 1 ? 0 : 6, 0),
                     CornerRadius = new CornerRadius(10),
                     Background = new SolidColorBrush(Color.FromRgb(22, 27, 34)),
                     BorderThickness = new Thickness(isFocused ? 3 : 1.5),
                     BorderBrush = isFocused
                         ? new SolidColorBrush(Color.FromRgb(56, 189, 248))
                         : new SolidColorBrush(Color.FromRgb(48, 54, 61)),
-                    Padding = _isCompactLayout ? new Thickness(10, 8, 10, 8) : new Thickness(12),
-                    MinHeight = compactEmptySlots ? 92 : (_isCompactLayout ? 148 : 188),
+                    Padding = compactUnlimitedEmpty ? new Thickness(12, 8, 12, 8) : (_isCompactLayout ? new Thickness(10, 8, 10, 8) : new Thickness(12)),
+                    MinHeight = compactUnlimitedEmpty ? 64 : (compactEmptySlots ? 92 : (_isCompactLayout ? 148 : 188)),
                     Cursor = (slot != null || _manager.LastActiveGameWindow != null) ? Cursors.Hand : Cursors.Arrow
                 };
 
@@ -654,7 +712,9 @@ namespace RestPlay.UI
                 var headerDock = new DockPanel { Margin = new Thickness(0, 0, 0, compactEmptySlots ? 4 : 6) };
                 headerDock.Children.Add(new TextBlock
                 {
-                    Text = $"SLOT {slotNumber}",
+                    Text = isDynamicNewSlot
+                        ? Loc.Pick($"+ NOVO SLOT ({slotNumber})", $"+ NEW SLOT ({slotNumber})")
+                        : $"SLOT {slotNumber}",
                     FontSize = 11.5,
                     FontWeight = FontWeights.Bold,
                     Foreground = slot != null
@@ -678,9 +738,11 @@ namespace RestPlay.UI
 
                 if (slot == null)
                 {
-                    string emptyText = _manager.LastActiveGameWindow != null
-                        ? $"Toque aqui ou {_currentPrompts.Pause} p/ pausar\nNo jogo: segure {_currentPrompts.FastPauseCombo}"
-                        : $"Slot disponível\nNo jogo: segure {_currentPrompts.FastPauseCombo}";
+                    string emptyText = compactUnlimitedEmpty
+                        ? Loc.Format("Modo sem limite (∞) — Toque aqui ou use {0} no jogo para salvar no Slot {1}", "Unlimited mode (∞) — Click here or hold {0} in-game to save in Slot {1}", _currentPrompts.FastPauseCombo, slotNumber)
+                        : (_manager.LastActiveGameWindow != null
+                            ? Loc.Format("Toque aqui ou {0} p/ pausar\nNo jogo: segure {1}", "Click here or {0} to pause\nIn-game: hold {1}", _currentPrompts.Pause, _currentPrompts.FastPauseCombo)
+                            : Loc.Format("Slot disponível\nNo jogo: segure {0}", "Available slot\nIn-game: hold {0}", _currentPrompts.FastPauseCombo));
 
                     content.Children.Add(new Border
                     {
@@ -743,7 +805,7 @@ namespace RestPlay.UI
                     long playedSec = !string.IsNullOrWhiteSpace(slot.GameKey)
                         ? _playtime.GetTotalSecondsByKey(slot.GameKey)
                         : 0;
-                    string playedPart = playedSec > 0 ? $"Jogado {PlaySessionRecord.FormatDuration(playedSec)} • " : string.Empty;
+                    string playedPart = playedSec > 0 ? $"{Loc.Pick("Jogado", "Played")} {PlaySessionRecord.FormatDuration(playedSec)} • " : string.Empty;
                     content.Children.Add(new TextBlock
                     {
                         Text = $"{playedPart}{slot.PausedDurationDisplay} • {slot.RamSavedDisplay}",
@@ -756,7 +818,7 @@ namespace RestPlay.UI
                     var btns = new StackPanel { Orientation = Orientation.Horizontal };
                     var resumeBtn = new Button
                     {
-                        Content = $"{_currentPrompts.Confirm} Retomar",
+                        Content = $"{_currentPrompts.Confirm} {Loc.Pick("Retomar", "Resume")}",
                         Style = (Style)FindResource("PrimaryButtonStyle"),
                         Padding = new Thickness(12, 5, 12, 5),
                         MinHeight = 32,
@@ -772,8 +834,8 @@ namespace RestPlay.UI
                     var killBtn = new Button
                     {
                         Content = _currentPrompts.Kind == ControlProfileKind.Keyboard
-                            ? "Encerrar"
-                            : $"{_currentPrompts.Kill} Encerrar",
+                            ? Loc.Pick("Encerrar", "Close")
+                            : $"{_currentPrompts.Kill} {Loc.Pick("Encerrar", "Close")}",
                         Style = (Style)FindResource("ActionButtonStyle"),
                         Padding = new Thickness(12, 5, 12, 5),
                         MinHeight = 32,
@@ -793,7 +855,16 @@ namespace RestPlay.UI
                 }
 
                 cardBorder.Child = content;
-                SlotsGrid.Children.Add(cardBorder);
+                _renderedSlotBorders.Add(cardBorder);
+                if (useCarousel)
+                    SlotsCarouselPanel.Children.Add(cardBorder);
+                else
+                    SlotsGrid.Children.Add(cardBorder);
+            }
+
+            if (_focusInSlots && _selectedSlotIndex >= 0 && _selectedSlotIndex < _renderedSlotBorders.Count)
+            {
+                _renderedSlotBorders[_selectedSlotIndex].BringIntoView();
             }
         }
 
@@ -895,23 +966,51 @@ namespace RestPlay.UI
         private void RenderLibraryCards()
         {
             LibraryWrapPanel.Children.Clear();
+            LibraryListPanel.Children.Clear();
             _libraryCardBorders.Clear();
+
+            bool isListMode = string.Equals(_settings.LibraryViewMode, "List", StringComparison.OrdinalIgnoreCase);
+            bool isCompactMode = string.Equals(_settings.LibraryViewMode, "Compact", StringComparison.OrdinalIgnoreCase);
+
+            LibraryWrapPanel.Visibility = isListMode ? Visibility.Collapsed : Visibility.Visible;
+            LibraryListPanel.Visibility = isListMode ? Visibility.Visible : Visibility.Collapsed;
 
             if (_filteredGames.Count == 0)
             {
-                LibraryWrapPanel.Children.Add(new TextBlock
+                var emptyText = new TextBlock
                 {
-                    Text = "Nenhum jogo encontrado neste filtro. Use '⚙ Opções' para adicionar pastas ou detectar jogos/emuladores.",
+                    Text = Loc.Pick(
+                        "Nenhum jogo encontrado neste filtro. Use '⚙ Opções' para adicionar pastas ou detectar jogos/emuladores.",
+                        "No games found for this filter. Use '⚙ Settings' to add folders or scan drives."),
                     Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                     FontSize = 13,
                     Margin = new Thickness(4, 16, 0, 0)
-                });
+                };
+                if (isListMode)
+                    LibraryListPanel.Children.Add(emptyText);
+                else
+                    LibraryWrapPanel.Children.Add(emptyText);
                 return;
             }
 
-            double cardW = _isCompactLayout ? 144 : 174;
-            double cardH = _isCompactLayout ? 194 : 234;
-            double cardMargin = _isCompactLayout ? 10 : 12;
+            if (isListMode)
+            {
+                for (int i = 0; i < _filteredGames.Count; i++)
+                {
+                    var row = RenderLibraryListRow(_filteredGames[i], i);
+                    LibraryListPanel.Children.Add(row);
+                    _libraryCardBorders.Add(row);
+                }
+
+                if (!_focusInSlots && _selectedGameIndex >= 0 && _selectedGameIndex < _libraryCardBorders.Count)
+                    _libraryCardBorders[_selectedGameIndex].BringIntoView();
+                return;
+            }
+
+            double cardW = isCompactMode ? (_isCompactLayout ? 98 : 118) : (_isCompactLayout ? 144 : 174);
+            double cardH = isCompactMode ? (_isCompactLayout ? 134 : 160) : (_isCompactLayout ? 194 : 234);
+            double cardMargin = isCompactMode ? (_isCompactLayout ? 8 : 10) : (_isCompactLayout ? 10 : 12);
+            int decodeW = isCompactMode ? 180 : 260;
 
             for (int i = 0; i < _filteredGames.Count; i++)
             {
@@ -924,7 +1023,7 @@ namespace RestPlay.UI
                     Width = cardW,
                     Height = cardH,
                     Margin = new Thickness(0, 0, cardMargin, cardMargin),
-                    CornerRadius = new CornerRadius(10),
+                    CornerRadius = new CornerRadius(isCompactMode ? 8 : 10),
                     Background = new SolidColorBrush(Color.FromRgb(22, 27, 34)),
                     BorderThickness = new Thickness(isFocused ? 3 : 1),
                     BorderBrush = isFocused
@@ -945,7 +1044,7 @@ namespace RestPlay.UI
 
                 var innerGrid = new Grid();
 
-                var coverBmp = LoadImageCached(game.CoverImagePath, 260);
+                var coverBmp = LoadImageCached(game.CoverImagePath, decodeW);
                 if (coverBmp != null)
                 {
                     innerGrid.Children.Add(new Image
@@ -1087,6 +1186,216 @@ namespace RestPlay.UI
             {
                 _libraryCardBorders[_selectedGameIndex].BringIntoView();
             }
+        }
+
+        private Border RenderLibraryListRow(InstalledGame game, int index)
+        {
+            bool isFocused = !_focusInSlots && _selectedGameIndex == index;
+            var pausedSlot = FindPausedSlotForGame(game);
+
+            var row = new Border
+            {
+                Margin = new Thickness(0, 0, 0, 6),
+                Padding = new Thickness(10, 7, 10, 7),
+                CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(Color.FromRgb(22, 27, 34)),
+                BorderThickness = new Thickness(isFocused ? 2 : 1),
+                BorderBrush = isFocused
+                    ? new SolidColorBrush(Color.FromRgb(56, 189, 248))
+                    : new SolidColorBrush(Color.FromRgb(48, 54, 61)),
+                Cursor = Cursors.Hand
+            };
+
+            row.MouseLeftButtonUp += (_, __) =>
+            {
+                if (_suppressTapFromDrag)
+                    return;
+                _focusInSlots = false;
+                _selectedGameIndex = index;
+                OpenGameDetailsModal(game);
+            };
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_isCompactLayout ? 104 : 136) });
+            if (!_isCompactLayout)
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // Miniatura / ícone
+            var thumb = new Border
+            {
+                Width = 38,
+                Height = 50,
+                CornerRadius = new CornerRadius(5),
+                Background = new SolidColorBrush(Color.FromRgb(15, 20, 27)),
+                ClipToBounds = true,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            var coverBmp = LoadImageCached(game.CoverImagePath, 96);
+            if (coverBmp != null)
+            {
+                thumb.Child = new Image { Source = coverBmp, Stretch = Stretch.UniformToFill };
+            }
+            else
+            {
+                var iconBmp = LoadImageCached(game.IconImagePath, 64);
+                thumb.Child = iconBmp != null
+                    ? new Image { Source = iconBmp, Width = 26, Height = 26, Stretch = Stretch.Uniform }
+                    : new TextBlock
+                    {
+                        Text = game.Name.Substring(0, 1).ToUpperInvariant(),
+                        FontSize = 18,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+            }
+            Grid.SetColumn(thumb, 0);
+            grid.Children.Add(thumb);
+
+            // Título + caminho
+            var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 12, 0) };
+            var titleRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = game.Name,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                Margin = new Thickness(0, 0, 8, 0)
+            });
+            if (pausedSlot != null)
+            {
+                titleRow.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(225, 13, 17, 23)),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    Child = new TextBlock
+                    {
+                        Text = $"SLOT {pausedSlot.SlotNumber}",
+                        FontSize = 9,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153))
+                    }
+                });
+            }
+            else if (game.IsPinned)
+            {
+                titleRow.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(225, 13, 17, 23)),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    Child = new TextBlock
+                    {
+                        Text = Loc.Pick("FIXADO", "PINNED"),
+                        FontSize = 9,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36))
+                    }
+                });
+            }
+            infoStack.Children.Add(titleRow);
+
+            string pathSub = !string.IsNullOrWhiteSpace(game.InstallLocation) ? game.InstallLocation : game.LaunchTarget;
+            infoStack.Children.Add(new TextBlock
+            {
+                Text = pathSub,
+                FontSize = 10.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            Grid.SetColumn(infoStack, 1);
+            grid.Children.Add(infoStack);
+
+            // Badge loja
+            var storePill = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 12, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = game.StoreBadge,
+                    FontSize = 10,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = GetStoreColor(game.Store)
+                }
+            };
+            Grid.SetColumn(storePill, 2);
+            grid.Children.Add(storePill);
+
+            // Tempo + sessões
+            var timeStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            timeStack.Children.Add(new TextBlock
+            {
+                Text = game.TotalPlayedSeconds > 0 ? PlaySessionRecord.FormatDuration(game.TotalPlayedSeconds) : "—",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = game.TotalPlayedSeconds > 0 ? new SolidColorBrush(Color.FromRgb(56, 189, 248)) : new SolidColorBrush(Color.FromRgb(100, 116, 139))
+            });
+            timeStack.Children.Add(new TextBlock
+            {
+                Text = game.SessionCount > 0
+                    ? Loc.Format("{0} sessão(ões)", "{0} session(s)", game.SessionCount)
+                    : Loc.Pick("Sem sessões", "No sessions"),
+                FontSize = 10,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184))
+            });
+            Grid.SetColumn(timeStack, 3);
+            grid.Children.Add(timeStack);
+
+            int actionCol = 4;
+            if (!_isCompactLayout)
+            {
+                var lastTxt = new TextBlock
+                {
+                    Text = game.LastPlayedUtc.HasValue
+                        ? game.LastPlayedUtc.Value.ToLocalTime().ToString("dd/MM/yyyy HH:mm")
+                        : Loc.Pick("Nunca", "Never"),
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 10, 0)
+                };
+                Grid.SetColumn(lastTxt, 4);
+                grid.Children.Add(lastTxt);
+                actionCol = 5;
+            }
+
+            var playBtn = new Button
+            {
+                Content = pausedSlot != null ? $"⇄ S{pausedSlot.SlotNumber}" : "▶",
+                Style = (Style)FindResource("PrimaryButtonStyle"),
+                MinHeight = 32,
+                Padding = new Thickness(12, 4, 12, 4),
+                FontSize = 12,
+                Margin = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            playBtn.Click += (_, e) =>
+            {
+                e.Handled = true;
+                if (pausedSlot != null)
+                    OpenSlotConfirmModal(pausedSlot);
+                else
+                    LaunchGameItem(game);
+            };
+            Grid.SetColumn(playBtn, actionCol);
+            grid.Children.Add(playBtn);
+
+            row.Child = grid;
+            return row;
         }
 
         private SuspendedSlot? FindPausedSlotForGame(InstalledGame game)
@@ -1781,7 +2090,7 @@ namespace RestPlay.UI
                         RenderSlots();
                         break;
                     case GamepadDirection.Right:
-                        _selectedSlotIndex = Math.Min(_settings.MaxSlots - 1, _selectedSlotIndex + 1);
+                        _selectedSlotIndex = Math.Min(Math.Max(0, _renderedSlotNumbers.Count - 1), _selectedSlotIndex + 1);
                         RenderSlots();
                         break;
                     case GamepadDirection.Down:
@@ -1794,9 +2103,39 @@ namespace RestPlay.UI
                         break;
                 }
             }
+            else if (string.Equals(_settings.LibraryViewMode, "List", StringComparison.OrdinalIgnoreCase))
+            {
+                switch (dir)
+                {
+                    case GamepadDirection.Left:
+                        _selectedGameIndex = Math.Max(0, _selectedGameIndex - 5);
+                        break;
+                    case GamepadDirection.Right:
+                        _selectedGameIndex = Math.Min(Math.Max(0, _filteredGames.Count - 1), _selectedGameIndex + 5);
+                        break;
+                    case GamepadDirection.Up:
+                        if (_selectedGameIndex == 0)
+                        {
+                            _focusInSlots = true;
+                            RenderSlots();
+                        }
+                        else
+                        {
+                            _selectedGameIndex--;
+                        }
+                        break;
+                    case GamepadDirection.Down:
+                        _selectedGameIndex = Math.Min(Math.Max(0, _filteredGames.Count - 1), _selectedGameIndex + 1);
+                        break;
+                }
+                RenderLibraryCards();
+            }
             else
             {
-                double stride = _isCompactLayout ? 154 : 186;
+                bool isCompactMode = string.Equals(_settings.LibraryViewMode, "Compact", StringComparison.OrdinalIgnoreCase);
+                double stride = isCompactMode
+                    ? (_isCompactLayout ? 106 : 128)
+                    : (_isCompactLayout ? 154 : 186);
                 int cols = Math.Max(1, (int)(LibraryWrapPanel.ActualWidth / stride));
                 switch (dir)
                 {
@@ -1850,7 +2189,9 @@ namespace RestPlay.UI
 
             if (_focusInSlots)
             {
-                int slotNum = _selectedSlotIndex + 1;
+                int slotNum = (_selectedSlotIndex >= 0 && _selectedSlotIndex < _renderedSlotNumbers.Count)
+                    ? _renderedSlotNumbers[_selectedSlotIndex]
+                    : 1;
                 var slot = _manager.Slots.FirstOrDefault(s => s.SlotNumber == slotNum);
                 if (slot != null)
                     OpenSlotConfirmModal(slot);
@@ -1894,7 +2235,9 @@ namespace RestPlay.UI
             if (!_focusInSlots)
                 return;
 
-            int slotNum = _selectedSlotIndex + 1;
+            int slotNum = (_selectedSlotIndex >= 0 && _selectedSlotIndex < _renderedSlotNumbers.Count)
+                ? _renderedSlotNumbers[_selectedSlotIndex]
+                : 1;
             var res = _manager.TerminateSlot(slotNum);
             RefreshAll(res.Message);
         }
@@ -2136,9 +2479,73 @@ namespace RestPlay.UI
             _isSettingsOpen = true;
             RenderLanguageButtons();
             RenderProfileButtons();
+            RenderSlotsLimitButtons();
             RenderCustomFoldersList();
             UpdatePrompts();
             SettingsModal.Visibility = Visibility.Visible;
+        }
+
+        private void RenderSlotsLimitButtons()
+        {
+            SlotsLimitButtonsPanel.Children.Clear();
+            var options = new (int Value, string Label, string Tip)[]
+            {
+                (1, "1", Loc.Pick("Limite de slots|Mantém 1 único slot largo de descanso.", "Slot limit|Keep 1 wide rest slot.")),
+                (2, "2", Loc.Pick("Limite de slots|Mantém 2 slots lado a lado.", "Slot limit|Keep 2 side-by-side slots.")),
+                (3, Loc.Pick("3 (Padrão)", "3 (Default)"), Loc.Pick("Limite de slots|Mantém 3 slots lado a lado no topo.", "Slot limit|Keep 3 side-by-side slots at the top.")),
+                (4, "4", Loc.Pick("Limite de slots|Usa carrossel horizontal para 4 slots.", "Slot limit|Uses horizontal carousel for 4 slots.")),
+                (5, "5", Loc.Pick("Limite de slots|Usa carrossel horizontal para 5 slots.", "Slot limit|Uses horizontal carousel for 5 slots.")),
+                (6, "6", Loc.Pick("Limite de slots|Usa carrossel horizontal para 6 slots.", "Slot limit|Uses horizontal carousel for 6 slots.")),
+                (0, Loc.Pick("∞ Sem limite", "∞ Unlimited"), Loc.Pick("Modo sem limite (∞)|Exibe apenas jogos pausados + 1 card '+ Novo slot', protegido pelo limite de memória virtual do Windows.", "Unlimited mode (∞)|Shows only paused games + 1 '+ New slot' card, guarded by Windows commit memory limit."))
+            };
+
+            foreach (var (val, label, tip) in options)
+            {
+                bool active = _settings.MaxSlots == val;
+                int captured = val;
+                var btn = new Button
+                {
+                    Content = label,
+                    Style = (Style)FindResource(active ? "PrimaryButtonStyle" : "ActionButtonStyle"),
+                    Margin = new Thickness(0, 0, 8, 6),
+                    Padding = new Thickness(12, 6, 12, 6),
+                    Tag = tip
+                };
+                btn.MouseEnter += OnHelpTargetMouseEnter;
+                btn.MouseLeave += OnHelpTargetMouseLeave;
+                btn.Click += (_, __) =>
+                {
+                    _settings.MaxSlots = captured;
+                    _settings.Save();
+                    RenderSlotsLimitButtons();
+                    RenderSlots();
+                    UpdatePrompts();
+                };
+                SlotsLimitButtonsPanel.Children.Add(btn);
+            }
+        }
+
+        private void OnCycleViewModeClick(object sender, RoutedEventArgs e)
+        {
+            _settings.LibraryViewMode = _settings.LibraryViewMode switch
+            {
+                "Grid" => "Compact",
+                "Compact" => "List",
+                _ => "Grid"
+            };
+            _settings.Save();
+            UpdateViewModeButtonText();
+            RenderLibraryCards();
+        }
+
+        private void UpdateViewModeButtonText()
+        {
+            ViewModeButton.Content = _settings.LibraryViewMode switch
+            {
+                "Compact" => Loc.Pick("Vista: Compacto", "View: Compact"),
+                "List" => Loc.Pick("Vista: Lista", "View: List"),
+                _ => Loc.Pick("Vista: Capas", "View: Covers")
+            };
         }
 
         private void CloseSettingsModal()
