@@ -29,6 +29,7 @@ namespace RestPlay.Services
         public const string RepoOwner = "CristianHuff";
         public const string RepoName = "RestPlay";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/CristianHuff/RestPlay/releases/latest";
+        public const string ReleasesListApiUrl = "https://api.github.com/repos/CristianHuff/RestPlay/releases?per_page=5";
         public const string ReleasesPageUrl = "https://github.com/CristianHuff/RestPlay/releases";
         public const string RepoPageUrl = "https://github.com/CristianHuff/RestPlay";
         public const string AuthorProfileUrl = "https://github.com/CristianHuff";
@@ -43,7 +44,7 @@ namespace RestPlay.Services
             {
                 Timeout = TimeSpan.FromSeconds(15)
             };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("RestPlay/0.7 (+https://github.com/CristianHuff/RestPlay)");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("RestPlay/0.9 (+https://github.com/CristianHuff/RestPlay)");
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
             return http;
         }
@@ -52,20 +53,31 @@ namespace RestPlay.Services
         {
             Version? v = Assembly.GetExecutingAssembly().GetName().Version;
             if (v == null)
-                return new Version(0, 6, 0);
+                return new Version(0, 9, 0);
             return new Version(Math.Max(0, v.Major), Math.Max(0, v.Minor), Math.Max(0, v.Build));
         }
 
         public static string GetCurrentVersionDisplay()
         {
+            string? infoVer = Assembly.GetExecutingAssembly()
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+                .InformationalVersion;
+
+            if (!string.IsNullOrWhiteSpace(infoVer))
+            {
+                int plusIdx = infoVer.IndexOf('+');
+                string clean = (plusIdx > 0 ? infoVer.Substring(0, plusIdx) : infoVer).Trim();
+                if (!string.IsNullOrEmpty(clean))
+                    return clean.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? clean : $"v{clean}";
+            }
+
             Version v = GetCurrentVersion();
             return $"v{v.Major}.{v.Minor}.{v.Build}";
         }
 
         public static async Task<UpdateCheckResult> CheckForLatestReleaseAsync(CancellationToken ct = default)
         {
-            Version current = GetCurrentVersion();
-            string currentDisplay = $"v{current.Major}.{current.Minor}.{current.Build}";
+            string currentDisplay = GetCurrentVersionDisplay();
 
             if (!IsSelfUpdateSupported)
             {
@@ -85,6 +97,14 @@ namespace RestPlay.Services
                 using var resp = await Client.GetAsync(LatestReleaseApiUrl, ct).ConfigureAwait(false);
                 if (resp.StatusCode == HttpStatusCode.NotFound)
                 {
+                    // Repositório ainda só possui pre-releases (betas): consulta a lista geral.
+                    using var listResp = await Client.GetAsync(ReleasesListApiUrl, ct).ConfigureAwait(false);
+                    if (listResp.IsSuccessStatusCode)
+                    {
+                        string listJson = await listResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        return ParseGitHubReleaseJson(listJson, currentDisplay, DetectSelfContainedBuild());
+                    }
+
                     return new UpdateCheckResult
                     {
                         Success = true,
@@ -111,7 +131,7 @@ namespace RestPlay.Services
 
                 string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 bool isSelfContained = DetectSelfContainedBuild();
-                return ParseGitHubReleaseJson(json, current, isSelfContained);
+                return ParseGitHubReleaseJson(json, currentDisplay, isSelfContained);
             }
             catch (Exception ex)
             {
@@ -130,6 +150,11 @@ namespace RestPlay.Services
         internal static UpdateCheckResult ParseGitHubReleaseJson(string json, Version currentVersion, bool isSelfContainedBuild)
         {
             string currentDisplay = $"v{currentVersion.Major}.{currentVersion.Minor}.{currentVersion.Build}";
+            return ParseGitHubReleaseJson(json, currentDisplay, isSelfContainedBuild);
+        }
+
+        internal static UpdateCheckResult ParseGitHubReleaseJson(string json, string currentDisplay, bool isSelfContainedBuild)
+        {
             var result = new UpdateCheckResult
             {
                 Success = true,
@@ -137,7 +162,36 @@ namespace RestPlay.Services
             };
 
             using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
+            JsonElement root = default;
+            bool found = false;
+
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in doc.RootElement.EnumerateArray())
+                {
+                    bool isDraft = item.TryGetProperty("draft", out var draftProp) && draftProp.ValueKind == JsonValueKind.True;
+                    if (!isDraft)
+                    {
+                        root = item;
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            else if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                root = doc.RootElement;
+                found = true;
+            }
+
+            if (!found)
+            {
+                result.IsUpdateAvailable = false;
+                result.Message = Loc.Pick(
+                    "Nenhuma release pública publicada no GitHub ainda.",
+                    "No public release has been published on GitHub yet.");
+                return result;
+            }
 
             string tagName = root.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() ?? string.Empty : string.Empty;
             result.LatestVersion = tagName;
@@ -146,19 +200,17 @@ namespace RestPlay.Services
                 : ReleasesPageUrl;
             result.ReleaseNotes = root.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() ?? string.Empty : string.Empty;
 
-            if (!TryParseSemVer(tagName, out Version? latestVersion) || latestVersion == null)
+            if (!TryParseSemVerWithPreRelease(tagName, out _, out _))
             {
                 result.IsUpdateAvailable = false;
-                result.Message = $"Release encontrada ({tagName}), mas a tag não segue o padrão SemVer.";
+                result.Message = Loc.Format(
+                    "Release encontrada ({0}), mas a tag não segue o padrão SemVer.",
+                    "Release found ({0}), but the tag does not follow SemVer.",
+                    tagName);
                 return result;
             }
 
-            Version normalizedCurrent = new Version(
-                Math.Max(0, currentVersion.Major),
-                Math.Max(0, currentVersion.Minor),
-                Math.Max(0, currentVersion.Build));
-
-            result.IsUpdateAvailable = latestVersion > normalizedCurrent;
+            result.IsUpdateAvailable = CompareSemVerStrings(tagName, currentDisplay) > 0;
 
             string preferredSuffix = isSelfContainedBuild ? "standalone" : "light";
             string fallbackZipUrl = string.Empty;
@@ -313,16 +365,47 @@ if (Test-Path '{sExe}') {{
                    runtimeDir.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool TryParseSemVer(string raw, out Version? version)
+        internal static int CompareSemVerStrings(string leftRaw, string rightRaw)
+        {
+            if (!TryParseSemVerWithPreRelease(leftRaw, out Version? leftVer, out string leftPre) || leftVer == null)
+                return -1;
+            if (!TryParseSemVerWithPreRelease(rightRaw, out Version? rightVer, out string rightPre) || rightVer == null)
+                return 1;
+
+            int cmp = leftVer.CompareTo(rightVer);
+            if (cmp != 0)
+                return cmp;
+
+            bool leftStable = string.IsNullOrEmpty(leftPre);
+            bool rightStable = string.IsNullOrEmpty(rightPre);
+            if (leftStable && rightStable)
+                return 0;
+            if (leftStable)
+                return 1;
+            if (rightStable)
+                return -1;
+
+            return string.Compare(leftPre, rightPre, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool TryParseSemVerWithPreRelease(string raw, out Version? version, out string preRelease)
         {
             version = null;
+            preRelease = string.Empty;
             if (string.IsNullOrWhiteSpace(raw))
                 return false;
 
             string cleaned = raw.Trim().TrimStart('v', 'V');
+            int plusIdx = cleaned.IndexOf('+');
+            if (plusIdx > 0)
+                cleaned = cleaned.Substring(0, plusIdx);
+
             int dashIdx = cleaned.IndexOf('-');
             if (dashIdx > 0)
+            {
+                preRelease = cleaned.Substring(dashIdx + 1).Trim();
                 cleaned = cleaned.Substring(0, dashIdx);
+            }
 
             if (!Version.TryParse(cleaned, out Version? parsed) || parsed == null)
                 return false;

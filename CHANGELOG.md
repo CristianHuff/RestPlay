@@ -4,6 +4,18 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.9.0-beta.1] - 2026-12-29
+
+### Adicionado
+
+- **Primeira release pública Beta (`v0.9.0-beta.1`)** com binários portáteis `standalone` e `light` (`.zip`) gerados automaticamente pelo GitHub Actions.
+- **Documentação principal em inglês otimizada para descoberta (`README.md`)** + documentação completa em português em [`docs/README.pt-BR.md`](docs/README.pt-BR.md).
+- **Suporte a tags Beta / Pre-release no `UpdateService`**: fallback automático para `/releases?per_page=5` quando `/releases/latest` retorna `404`, leitura de `AssemblyInformationalVersion` (`v0.9.0-beta.1`) e comparação SemVer com sufixo de pré-lançamento (`CompareSemVerStrings`).
+
+### Corrigido
+
+- Workflow `.github/workflows/release.yml` ajustado para executar `RestPlay.Tests.exe` em `bin\x64\Release\`, gravar `-p:Version` a partir da tag, incluir `docs/` nos pacotes `.zip` e marcar tags com `-` como `prerelease`.
+
 ## [0.8.0] - 2026-12-29
 
 ### Adicionado

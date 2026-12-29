@@ -329,6 +329,26 @@ namespace RestPlay.Tests
 
             var resSame = UpdateService.ParseGitHubReleaseJson(releaseJson, new Version(1, 0, 0), isSelfContainedBuild: true);
             Assert(!resSame.IsUpdateAvailable, "v1.0.0 não deveria indicar update para v1.0.0");
+
+            // Testa comparação SemVer com pre-release (Beta) e lista JSON de /releases
+            Assert(UpdateService.CompareSemVerStrings("v0.9.0-beta.2", "v0.9.0-beta.1") > 0, "beta.2 > beta.1");
+            Assert(UpdateService.CompareSemVerStrings("v0.9.0", "v0.9.0-beta.1") > 0, "0.9.0 estável > 0.9.0-beta.1");
+            Assert(UpdateService.CompareSemVerStrings("v1.0.0", "v0.9.0-beta.1") > 0, "1.0.0 > 0.9.0-beta.1");
+            Assert(UpdateService.CompareSemVerStrings("v0.9.0-beta.1", "v0.9.0-beta.1") == 0, "beta.1 == beta.1");
+
+            const string preReleaseArrayJson = @"[
+  {
+    ""tag_name"": ""v0.9.0-beta.2"",
+    ""draft"": false,
+    ""prerelease"": true,
+    ""html_url"": ""https://github.com/CristianHuff/RestPlay/releases/tag/v0.9.0-beta.2"",
+    ""assets"": [
+      { ""name"": ""RestPlay-v0.9.0-beta.2-win-x64-standalone.zip"", ""browser_download_url"": ""https://example.com/beta2.zip"" }
+    ]
+  }
+]";
+            var resBeta = UpdateService.ParseGitHubReleaseJson(preReleaseArrayJson, "v0.9.0-beta.1", isSelfContainedBuild: true);
+            Assert(resBeta.IsUpdateAvailable && resBeta.LatestVersion == "v0.9.0-beta.2", "Deveria detectar update beta.1 -> beta.2 na lista de releases");
         }
 
         private static void TestPlaytimeTracker()

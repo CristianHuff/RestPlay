@@ -1,65 +1,105 @@
-# RestPlay
+# RestPlay — Console-Style Rest Mode & Quick Resume for Windows PC Games
 
-**[🇧🇷 Português (BR)](#-português-br) • [🇺🇸 English](#-english)**
+[![Release](https://img.shields.io/github/v/release/CristianHuff/RestPlay?include_prereleases&label=release&color=0284c7)](https://github.com/CristianHuff/RestPlay/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0d1117?logo=windows)](https://github.com/CristianHuff/RestPlay)
+[![.NET](https://img.shields.io/badge/.NET-9.0-512bd4)](https://dotnet.microsoft.com/)
+[![License: GPLv3](https://img.shields.io/badge/license-GPLv3-22c55e)](LICENSE)
+
+> **Public Beta (`v0.9.0-beta.1`)** • **[🇧🇷 Leia em Português (BR)](docs/README.pt-BR.md)**
+
+**RestPlay** is a free, open-source (**GNU GPLv3**) **Quick Resume & Rest Mode utility for Windows PC gaming**, inspired by **PS5 Rest Mode**, **Nintendo Switch Sleep Mode**, **Xbox Quick Resume**, and **Nyrna**.
+
+It lets you **freeze long offline/single-player PC games anywhere** (even games with no manual save or unpausable cutscenes), **drop CPU & GPU usage to 0%**, **trim physical RAM to SSD (`pagefile.sys`)**, switch cleanly between **multiple suspended games** (1–6 slots or **`∞ Unlimited`** mode), and resume right where you left off.
 
 ---
 
-## 🇧🇷 Português (BR)
+## Why RestPlay?
 
-Utilitário leve, gratuito e de código aberto (**GNU GPLv3**) para Windows (C# / .NET 9, zero dependências NuGet externas), inspirado no **modo descanso do PS5 e do Nintendo Switch**. Criado para pausar jogos longos offline sem save livre, alternar entre até 3 jogos e liberar recursos da máquina (CPU, GPU e RAM) para quem precisa realizar outras tarefas ao mesmo tempo — com suporte completo a **Sunshine + Moonlight** (Nintendo Switch, celular, notebook ou TV 4K) e **RDP**.
+- **Multiple Rest Slots + `∞ Unlimited` Mode**: keep 1–6 fixed slots or grow dynamically as you suspend games, with live `16:9` thumbnails, one-click **Game Swap**, and a Windows **commit memory guard** (`GlobalMemoryStatusEx`) so you don't run out of virtual memory.
+- **0% CPU & GPU + RAM Trimmed to SSD**: safe, non-blocking pause pipeline (`ShowWindowAsync` → hide from taskbar → `NtSuspendProcess` → `K32EmptyWorkingSet`) that never locks up the UI waiting for a frozen game window.
+- **Moonlight / Sunshine & Handheld Companion**: designed from the ground up for **Steam Deck (Windows)**, **Nintendo Switch**, **ROG Ally**, **Legion Go**, phones/tablets (**Touch Mode** drag-to-scroll), `720p` / `1080p` / `4K` TVs, and ultrawide/Surround monitors.
+- **Universal Controller Support (`XInput` + `WinMM / DirectInput`)**: works with Xbox, **DualShock 4 / Nintendo Switch (via Sunshine)**, and automatically ignores Sim Racing wheels & pedals. Adaptive button glyphs (`Auto`, `Switch`, `Xbox`, `PlayStation`, `Keyboard`).
+- **Unified Multi-Store Game & Emulator Launcher**: auto-detects installed games from **Steam**, **Xbox / PC Game Pass**, **Epic Games**, **GOG**, **Battle.net**, **EA App**, **Ubisoft Connect**, **Amazon Games**, custom folders, and **19 popular emulators** (RetroArch, PCSX2, RPCS3, Dolphin, DuckStation, PPSSPP, Cemu, Ryujinx, Azahar/Citra, melonDS, mGBA, xemu, Xenia, shadPS4, Vita3K, Flycast, MAME, DOSBox, ScummVM).
+- **3 Library View Modes**: switch anytime between **Covers** (console showcase), **Compact** (smaller icons), and **List** (detailed table with path, store badge, total playtime, session count, last played, and quick `▶` play button).
+- **Automatic Web Cover Art (Offline Cached)**: fetches covers in the background via public Steam Store API & GOG catalog (plus optional **SteamGridDB API Key**), and supports custom local cover images.
+- **Real Playtime Tracker & Editable History**: counts only active gameplay (automatically pauses during Rest Mode, Windows lock, or RDP), lets you edit/delete test sessions, and includes an optional **"Close Steam when paused"** toggle (`entireProcessTree: false`) to keep Steam from inflating playtime hours.
+- **RDP Session Guard & 0W Hibernation**: auto-pause games when an RDP session connects, return to the physical GPU via `tscon`, and hibernate to 0W power draw with Wake-on-LAN compatibility.
+- **Portable & Zero External Dependencies**: single-file C# / .NET 9 WPF app with all runtime data neatly kept in `.\data\` (automatically uses `%LOCALAPPDATA%\RestPlay` when read-only or inside a future **Microsoft Store / MSIX** package).
+- **Live Multilingual UI**: instant switching between **English** and **Português (BR)** inside `⚙ Settings` without restarting.
 
-### Recursos principais
+---
 
-- **Slots configuráveis e modo `∞ Sem limite`** com miniatura capturada antes de pausar, carrossel horizontal adaptativo para `4+` slots, indicador de memória virtual livre (`GlobalMemoryStatusEx`), salvamento no slot vazio clicado e modal escuro de confirmação para retomada ou **Swap**.
-- **3 modos de visualização da biblioteca**: **`Capas`** (vitrine), **`Compacto`** (ícones menores) e **`Lista`** (dados completos com caminho, loja, tempo, sessões, última vez e botão rápido **`▶`**).
-- **Sequência segura e assíncrona de pausa**: remove `Topmost`, libera o cursor (`ClipCursor`), minimiza (`ShowWindowAsync`) e oculta da barra de tarefas, congela threads (`NtSuspendProcess`) e despeja a RAM do jogo para o SSD (`EmptyWorkingSet`) sem travar a interface.
-- **Multilíngue ao vivo (`pt-BR` / `en-US`)**: escolha `Auto`, `Português (BR)` ou `English` em **`⚙ Opções`** sem precisar reiniciar o app.
-- **Armazenamento portátil (`.\data\`)**: configurações, histórico de sessões, capas em cache, atalhos, slots ativos e atualizações ficam em `.\data\` (com fallback automático para `%LOCALAPPDATA%\RestPlay` quando empacotado em **Microsoft Store / MSIX** ou em pasta somente-leitura).
-- **Biblioteca multi-lojas + emuladores + pastas customizadas**: Steam, Epic Games, GOG, Xbox / PC Game Pass, Ubisoft Connect, EA App, Battle.net, Amazon Games, atalhos locais e 19 emuladores populares — com abas dinâmicas e contadores.
-- **Capas automáticas da Web + cache offline**: busca em segundo plano na Steam pública e catálogo GOG (com suporte opcional a `SteamGridDB API Key`) e troca manual de capa local.
-- **Modal de detalhes do jogo**: capa grande, tempo total, histórico filtrado (editar/excluir/+ sessão manual), botão **`▶ Jogar agora`** / **`▶ Retomar do Slot X`**, *Fixar*, *Ocultar* e exceção individual *"Manter Steam aberta ao pausar"*.
-- **Controle universal (`XInput` + `WinMM / DirectInput`), toque e teclado**:
-  - Controle: **`L + R + ⬇`** (Menu), **`L + R + ⬆`** (Fast Pause) e **`L + R + ➡`** (Fast Resume).
-  - Teclado: **`Ctrl + Shift + Q` / `Ctrl + F9`** (Menu), **`Ctrl + Shift + P` / `Ctrl + F10`** (Pausa rápida) e **`Ctrl + Alt + Shift + R`** (Emergência: retomar todos).
-- **Ajuda contextual moderna**: balão flutuante escuro (`Popover`) em cada opção e botão de **`⚙ Opções`**.
-- **Distribuição atual**: GitHub Releases com auto-updater integrado (com suporte arquitetural já pronto para futura publicação na **Microsoft Store** via MSIX).
+## Download & Quick Start (Public Beta)
 
-### Compilação e testes
+Grab the latest build from the **[Releases page](https://github.com/CristianHuff/RestPlay/releases)**:
+
+| Package | When to use |
+| :--- | :--- |
+| `RestPlay-v*-win-x64-standalone.zip` | Recommended — runs anywhere with **no extra runtime required** |
+| `RestPlay-v*-win-x64-light.zip` | Smaller download — requires **.NET 9 Desktop Runtime (x64)** |
+
+1. Extract the `.zip` into any writable folder (e.g., `C:\Tools\RestPlay`).
+2. Run **`RestPlay.exe`**. All settings, covers, playtime logs, and active slot states stay portable inside `.\data\`.
+3. *(Optional)* Run `scripts/install-scheduled-task.ps1` as Administrator to auto-start elevated at logon without UAC prompts (recommended for protected **Xbox Game Pass** titles and `tscon`).
+
+---
+
+## Controller & Keyboard Shortcuts
+
+| Action | Switch / DS4 / Xbox Controller | Keyboard (Anti-`AltGr` / RawInput safe) |
+| :--- | :--- | :--- |
+| **Open / Close RestPlay Dash** | Hold **`L + R + ⬇`** (or `Select + R3` / `Home`) | **`Ctrl + Shift + Q`** or **`Ctrl + F9`** |
+| **Fast Pause** (in-game) | Hold **`L + R + ⬆`** | **`Ctrl + Shift + P`** or **`Ctrl + F10`** |
+| **Fast Resume** (last paused slot) | Hold **`L + R + ➡`** | Click slot / press **`Enter`** |
+| **Emergency Resume All** | — | **`Ctrl + Alt + Shift + R`** |
+| **Switch Store Tab** | **`L / R`** (`LB / RB`) | Click / touch tabs |
+
+> **Keyboard & Cursor Guard**: automatically unlocks trapped game cursors (`ClipCursor`) and restores your preferred accented keyboard layout when opening the dash or pausing games that inject raw `en-US` layouts.
+
+---
+
+## How It Compares
+
+| Feature | RestPlay | Single-process Suspenders |
+| :--- | :---: | :---: |
+| **Suspend multiple games (1–6 or `∞ Unlimited` slots)** | Yes | Usually 1 |
+| **Trim RAM to SSD (`EmptyWorkingSet`) + Commit Guard** | Yes | No / Optional |
+| **Built-in multi-store & emulator dashboard + Web covers** | Yes | No |
+| **Controller global combos (XInput + DS4/Switch) & Touch Mode** | Yes | Limited |
+| **Real playtime tracker + editable history** | Yes | No |
+| **Optional Steam playtime freeze (keeps game alive)** | Yes | No |
+| **RDP Session Guard (`tscon`) & 0W Hibernation helper** | Yes | No |
+
+---
+
+## Best Practices & Limitations
+
+- **Use Borderless Windowed mode** in games whenever possible for the smoothest minimize/restore transitions.
+- **Single-player / offline games only**: do **not** suspend online multiplayer games protected by kernel-level anti-cheat (EAC, BattlEye, Vanguard, etc.).
+- **Surviving a full reboot**: Windows cannot serialize live DirectX 12 / Vulkan GPU state to disk for a single isolated process. To turn your PC off at **0W** without losing paused games, use **Hibernate** (`hiberfil.sys`) instead of Shut Down / Restart.
+- **Beta status**: `v0.9.0-beta.1` is the first public beta. Please report bugs or share feedback via [GitHub Issues](https://github.com/CristianHuff/RestPlay/issues).
+
+---
+
+## Build from Source & Tests
+
+Requires **.NET 9 SDK** on Windows x64:
 
 ```powershell
 dotnet build RestPlay.sln -c Release
 .\tests\RestPlay.Tests\bin\x64\Release\net9.0-windows\RestPlay.Tests.exe
 ```
 
----
+## Helper Scripts (`scripts/`)
 
-## 🇺🇸 English
+- `install-scheduled-task.ps1` / `uninstall-scheduled-task.ps1`: register/remove elevated auto-start at logon.
+- `enable-rdp-gpu-protection.ps1`: enable hardware GPU / WDDM for RDP sessions and set `TdrDelay = 10`.
+- `sair-do-rdp-modo-moonlight.bat`: quickly return an active RDP session to the physical console (`tscon`).
+- `disable-alt-shift-layout-hotkey.ps1` / `restore-alt-shift-layout-hotkey.ps1`: prevent accidental `Alt+Shift` language switching in FPS games.
 
-Lightweight, free, open-source (**GNU GPLv3**) Windows utility (C# / .NET 9, zero external NuGet dependencies) inspired by **PS5 and Nintendo Switch rest mode**. Built to freeze long offline games without free saves, switch between up to 3 suspended games, and free up CPU, GPU and RAM for multitasking — with full **Sunshine + Moonlight** and **RDP** support.
+## Author & License
 
-### Key features
-
-- **Configurable slots & `∞ Unlimited` mode** with pre-pause thumbnail capture, adaptive horizontal carousel for `4+` slots, free commit memory readout (`GlobalMemoryStatusEx`), click any empty slot to save directly into it, and a dark confirmation / **Swap** modal before resuming.
-- **3 library view modes**: **`Covers`** (showcase), **`Compact`** (smaller icons), and **`List`** (full details with path, store, playtime, session count, last played and quick **`▶`** button).
-- **Safe, non-blocking pause pipeline**: removes `Topmost`, unlocks cursor (`ClipCursor`), minimizes asynchronously (`ShowWindowAsync`), hides from taskbar, suspends threads (`NtSuspendProcess`), and trims working set RAM to SSD (`EmptyWorkingSet`).
-- **Live multilingual UI (`en-US` / `pt-BR`)**: switch between `Auto`, `Português (BR)` and `English` inside **`⚙ Settings`** without restarting.
-- **Portable storage (`.\data\`)**: settings, playtime history, cached covers, shortcuts, active slots, and updates stay inside `.\data\` (automatically falling back to `%LOCALAPPDATA%\RestPlay` when packaged for the **Microsoft Store / MSIX** or inside a read-only directory).
-- **Multi-store library + emulators + custom folders**: Steam, Epic Games, GOG, Xbox / PC Game Pass, Ubisoft Connect, EA App, Battle.net, Amazon Games, local shortcuts, and 19 popular emulators with dynamic tabs and counts.
-- **Automatic Web cover art + offline cache**: background lookup via public Steam Store API and GOG catalog (optional `SteamGridDB API Key`), plus manual local cover picker.
-- **Game Details modal**: large cover art, total playtime, per-game editable session history, **`▶ Play now`** / **`▶ Resume from Slot X`**, *Pin*, *Hide*, and per-game *"Keep Steam open when paused"* override.
-- **Universal controller (`XInput` + `WinMM / DirectInput`), touch & keyboard**:
-  - Controller: **`L + R + ⬇`** (Menu), **`L + R + ⬆`** (Fast Pause), and **`L + R + ➡`** (Fast Resume).
-  - Keyboard: **`Ctrl + Shift + Q` / `Ctrl + F9`** (Menu), **`Ctrl + Shift + P` / `Ctrl + F10`** (Quick Pause), and **`Ctrl + Alt + Shift + R`** (Emergency Resume All).
-- **Roadmap**: currently distributed via GitHub Releases with built-in auto-updater; MSIX container detection is already in place for a future **Microsoft Store** release.
-
-### Build & tests
-
-```powershell
-dotnet build RestPlay.sln -c Release
-.\tests\RestPlay.Tests\bin\x64\Release\net9.0-windows\RestPlay.Tests.exe
-```
-
-## Credits & license / Créditos e licença
-
-Created and maintained by **Cristian Huff** ([GitHub](https://github.com/CristianHuff)).  
+Created and maintained by **Cristian Huff** ([@CristianHuff](https://github.com/CristianHuff)).  
 Licensed under the **GNU General Public License v3.0 (GPLv3)** — see [LICENSE](LICENSE).
+
+<sub>Keywords: quick resume pc, windows rest mode, ps5 rest mode for pc, switch sleep mode pc, suspend games windows 11, pause unpausable games, trim ram to ssd, moonlight sunshine companion, multi-store game launcher, emulator launcher, nyrna alternative.</sub>

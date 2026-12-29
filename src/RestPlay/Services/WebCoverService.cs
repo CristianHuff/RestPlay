@@ -24,7 +24,7 @@ namespace RestPlay.Services
             {
                 Timeout = TimeSpan.FromSeconds(8)
             };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("RestPlay/0.7 (+https://github.com/CristianHuff/RestPlay)");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("RestPlay/0.9 (+https://github.com/CristianHuff/RestPlay)");
             return http;
         }
 

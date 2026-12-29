@@ -12,13 +12,13 @@
     <AssemblyName>RestPlay</AssemblyName>
     <RootNamespace>RestPlay</RootNamespace>
     <Product>RestPlay</Product>
-    <Version>0.8.0</Version>
+    <Version>0.9.0-beta.1</Version>
     <Authors>Cristian Huff</Authors>
     <Company>Cristian Huff</Company>
     <Copyright>Copyright © 2026 Cristian Huff (GPLv3)</Copyright>
     <RepositoryUrl>https://github.com/CristianHuff/RestPlay</RepositoryUrl>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Description>Console-style rest mode for Windows PC games: freeze up to 3 offline games, free CPU/GPU/RAM for multitasking, and resume instantly.</Description>
+    <Description>Console-style Rest Mode &amp; Quick Resume for Windows PC games — suspend multiple offline games to SSD (0% CPU/GPU, ~0 MB RAM), controller/Moonlight/Sunshine dashboard &amp; multi-store launcher.</Description>
   </PropertyGroup>
 
   <ItemGroup>
