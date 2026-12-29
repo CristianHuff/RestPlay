@@ -251,6 +251,9 @@ namespace RestPlay
                 }
             });
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(Loc.Pick("⭐ Dar Estrela no GitHub", "⭐ Star on GitHub"), null, (_, __) => OpenExternalUrl(UpdateService.RepoPageUrl));
+            menu.Items.Add(Loc.Pick("☕ Apoiar (Buy Me a Coffee)", "☕ Support (Buy Me a Coffee)"), null, (_, __) => OpenExternalUrl(UpdateService.BuyMeACoffeeUrl));
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Loc.Pick("Sair", "Exit"), null, (_, __) => ExitApplication());
 
             _trayIcon.ContextMenuStrip?.Dispose();
@@ -392,6 +395,21 @@ namespace RestPlay
                 _gamepad.IsOverlayOpen = false;
         }
 
+        private static void OpenExternalUrl(string url)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = url,
+                    UseShellExecute = true
+                });
+            }
+            catch
+            {
+            }
+        }
+
         private async System.Threading.Tasks.Task QuickPauseActiveGameAsync(bool openOverlayAfterPause = false)
         {
             if (_manager.IsBusy)
@@ -411,8 +429,15 @@ namespace RestPlay
                 }
                 else
                 {
-                    _trayIcon?.ShowBalloonTip(2500, "PC Quick Resume", "Nenhum jogo ativo detectado para pausar.", ToolTipIcon.Info);
+                    _trayIcon?.ShowBalloonTip(2500, "RestPlay", "Nenhum jogo ativo detectado para pausar.", ToolTipIcon.Info);
                 }
+                return;
+            }
+
+            if (_manager.ClassifyWindowConfidence(info) == GameConfidence.Unconfirmed)
+            {
+                ShowOverlay();
+                await _overlay.RequestPauseWithValidationAsync(info);
                 return;
             }
 
@@ -425,7 +450,7 @@ namespace RestPlay
             string fullMsg = string.IsNullOrWhiteSpace(extraMsg) ? result.Message : $"{result.Message} {extraMsg}";
             _trayIcon?.ShowBalloonTip(
                 3000,
-                "PC Quick Resume",
+                "RestPlay",
                 fullMsg,
                 result.Success ? ToolTipIcon.Info : ToolTipIcon.Warning);
 
@@ -452,13 +477,12 @@ namespace RestPlay
                 return;
             }
 
-            IntPtr activeHwnd = _manager.GetPausableActiveGame()?.WindowHandle ?? IntPtr.Zero;
             if (_overlay.IsVisible)
                 _overlay.ForceCloseOverlay();
             _gamepad.IsOverlayOpen = false;
 
             await OnBeforeGameResumedAsync(slot);
-            var result = await _manager.ResumeOrSwapSlotAsync(slot.SlotNumber, activeHwnd);
+            var result = await _manager.ResumeOrSwapSlotAsync(slot.SlotNumber, IntPtr.Zero);
             if (!result.Success)
             {
                 ShowOverlay();
@@ -501,7 +525,7 @@ namespace RestPlay
             string msg = count > 0
                 ? $"{count} jogo(s) descongelado(s) e restaurado(s)."
                 : "Nenhum jogo estava pausado nos slots.";
-            _trayIcon?.ShowBalloonTip(2500, "PC Quick Resume", msg, ToolTipIcon.Info);
+            _trayIcon?.ShowBalloonTip(2500, "RestPlay", msg, ToolTipIcon.Info);
             if (_overlay.IsVisible)
                 _overlay.RefreshAll(msg);
         }
@@ -512,7 +536,7 @@ namespace RestPlay
                 return;
 
             var info = _manager.TrackForegroundWindow();
-            if (info == null || !_manager.IsLikelyGameProcess(info))
+            if (info == null || _manager.ClassifyWindowConfidence(info) != GameConfidence.Confirmed)
                 return;
 
             var result = await _manager.PauseWindowAsync(info.WindowHandle);
@@ -554,21 +578,25 @@ namespace RestPlay
             }
         }
 
-        private void ExitApplication()
+        private async void ExitApplication()
         {
             if (_manager.Slots.Count > 0)
             {
-                var answer = System.Windows.MessageBox.Show(
-                    $"Existem {_manager.Slots.Count} jogo(s) pausado(s) nos slots.\n\n" +
-                    "Deseja retomar e reexibir todos os jogos antes de sair?\n" +
-                    "(Escolha 'Não' para deixá-los pausados e recuperá-los na próxima abertura do app.)",
-                    "PC Quick Resume",
-                    MessageBoxButton.YesNoCancel,
-                    MessageBoxImage.Question);
+                ShowOverlay();
+                var choice = await _overlay.ShowCustomAlertAsync(
+                    Loc.Pick("SAIR DO RESTPLAY", "EXIT RESTPLAY"),
+                    Loc.Format("Há {0} jogo(s) pausado(s)", "{0} paused game(s) in slots", _manager.Slots.Count),
+                    Loc.Pick(
+                        "Deseja retomar e reexibir todos os jogos antes de sair?\nOu prefere mantê-los pausados para recuperar na próxima abertura do RestPlay?",
+                        "Do you want to resume and show all paused games before exiting?\nOr keep them paused to recover next time RestPlay opens?"),
+                    primaryText: Loc.Pick("Retomar e Sair", "Resume & Exit"),
+                    cancelText: Loc.Pick("Cancelar", "Cancel"),
+                    secondaryText: Loc.Pick("Manter pausados e Sair", "Keep paused & Exit"),
+                    isWarning: true);
 
-                if (answer == MessageBoxResult.Cancel)
+                if (choice == CustomAlertResult.Cancel)
                     return;
-                if (answer == MessageBoxResult.Yes)
+                if (choice == CustomAlertResult.Primary)
                     _manager.EmergencyResumeAll();
             }
 
@@ -577,6 +605,11 @@ namespace RestPlay
 
         protected override void OnExit(ExitEventArgs e)
         {
+            if (_overlay != null && !_overlay.IsPermanentlyClosed)
+            {
+                _overlay.AllowRealClose = true;
+                _overlay.Close();
+            }
             _playtimeTimer?.Stop();
             _playtime?.FlushAndStop();
             _foregroundTimer?.Stop();

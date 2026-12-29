@@ -1,8 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
 namespace RestPlay.Models
 {
+    public sealed class CompanionWindowState
+    {
+        public long WindowHandle { get; set; }
+        public bool WasTopMost { get; set; }
+    }
+
     public sealed class SuspendedSlot
     {
         public int SlotNumber { get; set; }
@@ -13,6 +20,7 @@ namespace RestPlay.Models
         public string WindowTitle { get; set; } = string.Empty;
         public bool WasTopMost { get; set; }
         public bool WasHidden { get; set; }
+        public List<CompanionWindowState> CompanionWindows { get; set; } = new List<CompanionWindowState>();
         public string ThumbnailPath { get; set; } = string.Empty;
         public DateTime PausedAtUtc { get; set; } = DateTime.UtcNow;
         public long RamBeforeBytes { get; set; }

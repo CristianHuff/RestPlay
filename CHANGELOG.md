@@ -4,6 +4,22 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.9.0-beta.4] - 2026-12-29
+
+### Corrigido
+
+- **Sentry `RESTPLAY-2` (`OverflowException` no analógico)**: substitui `Math.Abs(short)` por `GamepadInputService.HasStickDeflection(short, short)` usando `Math.Abs((int)axis)` para evitar crash ao levar o analógico a `-32768`.
+- **Sentry `RESTPLAY-3` (`InvalidOperationException` ao reabrir overlay)**: intercepta `OnClosing` na `OverlayWindow` para apenas ocultar o painel em vez de destruí-lo ao receber `Alt+F4` / `WM_CLOSE`.
+- **Emuladores multi-janela (caso do `Fritchii v6.5`)**: enumera todas as janelas top-level visíveis do mesmo `PID`, escolhe a janela de gameplay como capa/título principal, oculta (`SW_HIDE`) e restaura todas as janelas companheiras (`CompanionWindows`).
+- Remove `MessageBox.Show` brancos do Windows e títulos legados `"PC Quick Resume"`.
+
+### Adicionado
+
+- **Retomar sempre principal + Swap opcional**: no modal de slot, `▶ Retomar jogo` (`Enter` / `[A]`) é sempre a ação principal; `⇄ Fazer Swap` (`[X]`) só aparece se houver um jogo ou emulador confirmado aberto atrás. O *Fast Resume* (`L1+R1+Direita`) apenas retoma o slot.
+- **Validação inteligente de jogo/emulador (`GameConfidence`)**: lista de desktop expandida (`olk`/`OUTLOOK`, `Teams`, `Discord`, Office, etc.), novos emuladores (`Fritchii`, `Citron`, `Eden`) e alerta escuro de confirmação ao pausar apps não reconhecidos (`Cancelar` | `Pausar esta vez` | `Pausar e Fixar como Jogo`).
+- **Alertas escuros personalizados (`CustomAlertModal`)** navegáveis por controle, teclado e mouse, além de estilo escuro global para `ToolTip` e `HelpPopoverCanvas` em `ZIndex=999`.
+- **Buy Me a Coffee & ⭐ Estrela no GitHub**: `.github/FUNDING.yml`, seção de apoio no `README.md` / `docs/README.pt-BR.md`, card no modal `Sobre` e links no menu da bandeja.
+
 ## [0.9.0-beta.3] - 2026-12-29
 
 ### Adicionado

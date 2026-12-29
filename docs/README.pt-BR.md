@@ -1,6 +1,6 @@
 # RestPlay — Modo Descanso e Quick Resume para Jogos no Windows
 
-> **Beta Público (`v0.9.0-beta.1`)** • **[🇺🇸 Read in English](../README.md)**
+> **Beta Público (`v0.9.0-beta.4`)** • **[🇺🇸 Read in English](../README.md)**
 
 O **RestPlay** é um utilitário gratuito e de código aberto (**GNU GPLv3**) para Windows (C# / .NET 9, zero dependências externas), inspirado no **modo descanso do PS5 e do Nintendo Switch**.
 
@@ -36,6 +36,12 @@ Extraia em uma pasta gravável e execute **`RestPlay.exe`**.
 | **Fast Resume** (último slot) | Segure **`L + R + ➡`** | Clique no slot / **`Enter`** |
 | **Retomar Todos (Emergência)** | — | **`Ctrl + Alt + Shift + R`** |
 | **Trocar loja** | **`L / R`** (`LB / RB`) | Clique / toque nas abas |
+
+## Apoie o Projeto
+
+Se o **RestPlay** salvou suas gameplays ou deixou o PC com cara de console:
+- Deixe uma **⭐ estrela no GitHub** para ajudar outros jogadores a descobrirem o projeto!
+- Se quiser ajudar nos custos de desenvolvimento, você também pode apoiar pelo **[Buy Me a Coffee](https://buymeacoffee.com/cristianhuff)**.
 
 ## Dicas e limitações
 

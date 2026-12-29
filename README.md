@@ -4,8 +4,9 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0d1117?logo=windows)](https://github.com/CristianHuff/RestPlay)
 [![.NET](https://img.shields.io/badge/.NET-9.0-512bd4)](https://dotnet.microsoft.com/)
 [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-22c55e)](LICENSE)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-ffdd00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/cristianhuff)
 
-> **Public Beta (`v0.9.0-beta.1`)** • **[🇧🇷 Leia em Português (BR)](docs/README.pt-BR.md)**
+> **Public Beta (`v0.9.0-beta.4`)** • **[🇧🇷 Leia em Português (BR)](docs/README.pt-BR.md)**
 
 **RestPlay** is a free, open-source (**GNU GPLv3**) **Quick Resume & Rest Mode utility for Windows PC gaming**, inspired by **PS5 Rest Mode**, **Nintendo Switch Sleep Mode**, **Xbox Quick Resume**, and **Nyrna**.
 
@@ -96,6 +97,12 @@ dotnet build RestPlay.sln -c Release
 - `enable-rdp-gpu-protection.ps1`: enable hardware GPU / WDDM for RDP sessions and set `TdrDelay = 10`.
 - `sair-do-rdp-modo-moonlight.bat`: quickly return an active RDP session to the physical console (`tscon`).
 - `disable-alt-shift-layout-hotkey.ps1` / `restore-alt-shift-layout-hotkey.ps1`: prevent accidental `Alt+Shift` language switching in FPS games.
+
+## Support the Project
+
+If **RestPlay** saved your game progress or made your Windows PC feel more like a console:
+- Leaving a **⭐ Star on GitHub** helps other gamers discover the project!
+- You can also support ongoing development and testing on **[Buy Me a Coffee](https://buymeacoffee.com/cristianhuff)**.
 
 ## Author & License
 

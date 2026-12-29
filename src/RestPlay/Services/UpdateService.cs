@@ -33,6 +33,7 @@ namespace RestPlay.Services
         public const string ReleasesPageUrl = "https://github.com/CristianHuff/RestPlay/releases";
         public const string RepoPageUrl = "https://github.com/CristianHuff/RestPlay";
         public const string AuthorProfileUrl = "https://github.com/CristianHuff";
+        public const string BuyMeACoffeeUrl = "https://buymeacoffee.com/cristianhuff";
 
         public static bool IsSelfUpdateSupported => !AppPaths.IsRunningInMsixContainer();
 

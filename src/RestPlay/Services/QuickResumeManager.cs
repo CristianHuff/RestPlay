@@ -12,6 +12,13 @@ using RestPlay.Models;
 
 namespace RestPlay.Services
 {
+    public enum GameConfidence
+    {
+        Blocked,
+        Unconfirmed,
+        Confirmed
+    }
+
     public sealed class TrackedWindowInfo
     {
         public IntPtr WindowHandle { get; set; }
@@ -158,6 +165,124 @@ namespace RestPlay.Services
             return LastActiveGameWindow;
         }
 
+        public TrackedWindowInfo? GetConfirmedActiveGame()
+        {
+            var active = GetPausableActiveGame();
+            if (active != null && ClassifyWindowConfidence(active) == GameConfidence.Confirmed)
+                return active;
+
+            TrackedWindowInfo? confirmed = null;
+            NativeMethods.EnumWindows((hWnd, _) =>
+            {
+                if (hWnd == _overlayWindowHandle || !NativeMethods.IsWindowVisible(hWnd) || NativeMethods.IsIconic(hWnd))
+                    return true;
+
+                var info = InspectWindow(hWnd);
+                if (info != null && ClassifyWindowConfidence(info) == GameConfidence.Confirmed)
+                {
+                    confirmed = info;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            return confirmed;
+        }
+
+        public GameConfidence ClassifyWindowConfidence(TrackedWindowInfo? info)
+        {
+            if (info == null || string.IsNullOrWhiteSpace(info.ProcessName))
+                return GameConfidence.Blocked;
+
+            if (_ignoredProcessNames.Contains(info.ProcessName))
+                return GameConfidence.Blocked;
+
+            if (IsLikelyGameProcess(info))
+                return GameConfidence.Confirmed;
+
+            if (!string.IsNullOrWhiteSpace(info.ExecutablePath) &&
+                StoreGameScanner.TryClassifyEmulatorExecutable(info.ExecutablePath, out _))
+            {
+                return GameConfidence.Confirmed;
+            }
+
+            if (StoreGameScanner.TryClassifyEmulatorExecutable(info.ProcessName + ".exe", out _))
+                return GameConfidence.Confirmed;
+
+            if (IsFullscreenWithGraphicsEngine(info))
+                return GameConfidence.Confirmed;
+
+            return GameConfidence.Unconfirmed;
+        }
+
+        private static bool IsFullscreenWithGraphicsEngine(TrackedWindowInfo info)
+        {
+            if (info.WindowHandle == IntPtr.Zero || info.ProcessId <= 0 || !NativeMethods.IsWindow(info.WindowHandle))
+                return false;
+
+            try
+            {
+                if (!NativeMethods.GetWindowRect(info.WindowHandle, out var rect))
+                    return false;
+
+                var screen = System.Windows.Forms.Screen.FromHandle(info.WindowHandle).Bounds;
+                bool isFullscreen = rect.Width >= (int)(screen.Width * 0.95) &&
+                                    rect.Height >= (int)(screen.Height * 0.95);
+                if (!isFullscreen)
+                    return false;
+
+                string[] engineDlls =
+                {
+                    "d3d11.dll", "d3d12.dll", "d3d9.dll", "vulkan-1.dll",
+                    "opengl32.dll", "SDL2.dll", "SDL3.dll", "UnityPlayer.dll", "XInput1_4.dll"
+                };
+
+                using var proc = Process.GetProcessById(info.ProcessId);
+                foreach (ProcessModule mod in proc.Modules)
+                {
+                    string modName = mod.ModuleName ?? string.Empty;
+                    if (engineDlls.Any(d => string.Equals(d, modName, StringComparison.OrdinalIgnoreCase)))
+                        return true;
+                }
+            }
+            catch
+            {
+                // Access denied or exited — treat as unconfirmed.
+            }
+
+            return false;
+        }
+
+        private List<IntPtr> EnumerateProcessVisibleWindows(int pid)
+        {
+            var list = new List<IntPtr>();
+            NativeMethods.EnumWindows((h, _) =>
+            {
+                if (h == _overlayWindowHandle || !NativeMethods.IsWindowVisible(h))
+                    return true;
+
+                NativeMethods.GetWindowThreadProcessId(h, out uint wPid);
+                if (unchecked((int)wPid) != pid)
+                    return true;
+
+                string title = NativeMethods.GetWindowTitle(h);
+                if (title is "Default IME" or "MSCTFIME UI")
+                    return true;
+
+                if (NativeMethods.GetWindowRect(h, out var rect))
+                {
+                    if ((rect.Width >= 48 && rect.Height >= 32) || !string.IsNullOrWhiteSpace(title))
+                        list.Add(h);
+                }
+                else if (!string.IsNullOrWhiteSpace(title))
+                {
+                    list.Add(h);
+                }
+                return true;
+            }, IntPtr.Zero);
+            return list;
+        }
+
         public TrackedWindowInfo? InspectWindow(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero || hwnd == _overlayWindowHandle || !NativeMethods.IsWindow(hwnd))
@@ -284,31 +409,82 @@ namespace RestPlay.Services
             if (LastActiveGameWindow != null && LastActiveGameWindow.ProcessId == pid)
                 LastActiveGameWindow = null;
 
-            string title = NativeMethods.GetWindowTitle(hwnd);
+            // Enumera todas as janelas visíveis do mesmo PID (ex.: emuladores com sub-tela como Fritchii v6.5).
+            var processWindows = EnumerateProcessVisibleWindows(pid);
+            if (!processWindows.Contains(hwnd))
+                processWindows.Add(hwnd);
+
+            IntPtr bestMainHwnd = hwnd;
+            long bestScore = -1;
+            foreach (var w in processWindows)
+            {
+                long area = 0;
+                if (NativeMethods.GetWindowRect(w, out var r))
+                    area = Math.Max(0, r.Width) * (long)Math.Max(0, r.Height);
+
+                string wTitle = NativeMethods.GetWindowTitle(w);
+                long titleBonus = (!string.IsNullOrWhiteSpace(wTitle) && wTitle.Contains(" | ", StringComparison.Ordinal))
+                    ? 500_000L
+                    : 0L;
+                long score = area + titleBonus;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestMainHwnd = w;
+                }
+            }
+
+            string title = NativeMethods.GetWindowTitle(bestMainHwnd);
             if (string.IsNullOrWhiteSpace(title))
                 title = processName;
 
             string thumbPath = string.Empty;
             if (captureScreenshot)
             {
-                thumbPath = await CaptureWindowThumbnailSafeAsync(hwnd, pid).ConfigureAwait(false);
+                thumbPath = await CaptureWindowThumbnailSafeAsync(bestMainHwnd, pid).ConfigureAwait(false);
             }
 
-            bool wasTopMost = NativeMethods.IsTopMost(hwnd);
+            bool wasTopMost = NativeMethods.IsTopMost(bestMainHwnd);
             if (wasTopMost)
+                NativeMethods.SetTopMost(bestMainHwnd, false);
+
+            var companionStates = new List<CompanionWindowState>();
+            foreach (var w in processWindows)
             {
-                NativeMethods.SetTopMost(hwnd, false);
+                if (w == bestMainHwnd)
+                    continue;
+
+                bool compTop = NativeMethods.IsTopMost(w);
+                if (compTop)
+                    NativeMethods.SetTopMost(w, false);
+                companionStates.Add(new CompanionWindowState
+                {
+                    WindowHandle = w.ToInt64(),
+                    WasTopMost = compTop
+                });
             }
 
-            // Sequência segura e assíncrona: nunca trava a UI esperando resposta do jogo.
+            // Sequência segura e assíncrona: minimiza e oculta todas as janelas do processo.
             NativeMethods.ClipCursor(IntPtr.Zero);
-            NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_MINIMIZE);
+            NativeMethods.ShowWindowAsync(bestMainHwnd, NativeMethods.SW_MINIMIZE);
+            foreach (var c in companionStates)
+            {
+                var ch = new IntPtr(c.WindowHandle);
+                if (NativeMethods.IsWindow(ch))
+                    NativeMethods.ShowWindowAsync(ch, NativeMethods.SW_MINIMIZE);
+            }
             await Task.Delay(220).ConfigureAwait(false);
 
             bool wasHidden = false;
             if (_settings.HideFromTaskbarWhenPaused)
             {
-                NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_HIDE);
+                NativeMethods.ShowWindowAsync(bestMainHwnd, NativeMethods.SW_HIDE);
+                foreach (var c in companionStates)
+                {
+                    var ch = new IntPtr(c.WindowHandle);
+                    if (NativeMethods.IsWindow(ch))
+                        NativeMethods.ShowWindowAsync(ch, NativeMethods.SW_HIDE);
+                }
                 wasHidden = true;
                 await Task.Delay(40).ConfigureAwait(false);
             }
@@ -318,11 +494,7 @@ namespace RestPlay.Services
             IntPtr hProcess = OpenTargetProcess(pid, out int openError);
             if (hProcess == IntPtr.Zero)
             {
-                if (wasHidden)
-                    NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_SHOW);
-                NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_RESTORE);
-                if (wasTopMost)
-                    NativeMethods.SetTopMost(hwnd, true);
+                RestoreWindowSet(bestMainHwnd, wasTopMost, wasHidden, companionStates);
                 return (false, $"Sem permissão para pausar '{processName}' (erro Win32 {openError}). Execute o app como Administrador.", null);
             }
 
@@ -331,11 +503,7 @@ namespace RestPlay.Services
                 int ntStatus = NativeMethods.NtSuspendProcess(hProcess);
                 if (ntStatus != 0)
                 {
-                    if (wasHidden)
-                        NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_SHOW);
-                    NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_RESTORE);
-                    if (wasTopMost)
-                        NativeMethods.SetTopMost(hwnd, true);
+                    RestoreWindowSet(bestMainHwnd, wasTopMost, wasHidden, companionStates);
                     return (false, $"NtSuspendProcess falhou para '{processName}' (NTSTATUS 0x{ntStatus:X8}).", null);
                 }
 
@@ -368,10 +536,11 @@ namespace RestPlay.Services
                 ProcessId = pid,
                 ProcessName = processName,
                 ExecutablePath = exePath,
-                WindowHandle = hwnd.ToInt64(),
+                WindowHandle = bestMainHwnd.ToInt64(),
                 WindowTitle = title,
                 WasTopMost = wasTopMost,
                 WasHidden = wasHidden,
+                CompanionWindows = companionStates,
                 ThumbnailPath = thumbPath,
                 PausedAtUtc = DateTime.UtcNow,
                 RamBeforeBytes = ramBefore,
@@ -468,12 +637,9 @@ namespace RestPlay.Services
             await Task.Delay(120).ConfigureAwait(false);
 
             IntPtr hwnd = new IntPtr(slot.WindowHandle);
+            RestoreWindowSet(hwnd, slot.WasTopMost, slot.WasHidden, slot.CompanionWindows);
             if (hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
             {
-                NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_SHOW);
-                NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_RESTORE);
-                if (slot.WasTopMost)
-                    NativeMethods.SetTopMost(hwnd, true);
                 NativeMethods.ForceForegroundWindow(hwnd, IsProcessPaused);
             }
 
@@ -540,13 +706,7 @@ namespace RestPlay.Services
                 if (ResumeSlotInternal(slot, out _))
                 {
                     IntPtr hwnd = new IntPtr(slot.WindowHandle);
-                    if (hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
-                    {
-                        NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_SHOW);
-                        NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_RESTORE);
-                        if (slot.WasTopMost)
-                            NativeMethods.SetTopMost(hwnd, true);
-                    }
+                    RestoreWindowSet(hwnd, slot.WasTopMost, slot.WasHidden, slot.CompanionWindows);
                     count++;
                 }
 
@@ -841,6 +1001,38 @@ namespace RestPlay.Services
             catch
             {
                 return false;
+            }
+        }
+
+        private static void RestoreWindowSet(
+            IntPtr mainHwnd,
+            bool mainWasTopMost,
+            bool wasHidden,
+            IReadOnlyList<CompanionWindowState>? companions)
+        {
+            if (companions != null)
+            {
+                foreach (var c in companions)
+                {
+                    var ch = new IntPtr(c.WindowHandle);
+                    if (ch != IntPtr.Zero && NativeMethods.IsWindow(ch))
+                    {
+                        if (wasHidden)
+                            NativeMethods.ShowWindowAsync(ch, NativeMethods.SW_SHOW);
+                        NativeMethods.ShowWindowAsync(ch, NativeMethods.SW_RESTORE);
+                        if (c.WasTopMost)
+                            NativeMethods.SetTopMost(ch, true);
+                    }
+                }
+            }
+
+            if (mainHwnd != IntPtr.Zero && NativeMethods.IsWindow(mainHwnd))
+            {
+                if (wasHidden)
+                    NativeMethods.ShowWindowAsync(mainHwnd, NativeMethods.SW_SHOW);
+                NativeMethods.ShowWindowAsync(mainHwnd, NativeMethods.SW_RESTORE);
+                if (mainWasTopMost)
+                    NativeMethods.SetTopMost(mainHwnd, true);
             }
         }
 

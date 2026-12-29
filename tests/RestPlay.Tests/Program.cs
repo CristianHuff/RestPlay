@@ -43,6 +43,7 @@ namespace RestPlay.Tests
             RunTest("LocalizationService live switch (pt-BR / en-US) & MSIX readiness", TestLocalizationAndStoreReadiness);
             RunTest("Unlimited slots, commit memory info & library view modes", TestUnlimitedSlotsAndViewModes);
             RunTest("Diagnostics logger, Sentry DSN/envelope & D-Input mapping", TestDiagnosticsSentryAndGamepadFixes);
+            RunTest("Sentry fixes, GameConfidence & multi-window slot", TestSentryFixesConfidenceAndMultiWindow);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -704,6 +705,54 @@ namespace RestPlay.Tests
             Assert(!string.IsNullOrWhiteSpace(eventId) && envText.Contains("restplay-diagnostic.log"), "Envelope Sentry deve incluir attachment");
             Assert(envText.Contains("\"stacktrace\"") && envText.Contains("\"frames\"") && envText.Contains("\"in_app\":true"),
                 "Envelope Sentry deve incluir stacktrace simbolizada com frames in_app");
+        }
+
+        private static void TestSentryFixesConfidenceAndMultiWindow()
+        {
+            // 1. RESTPLAY-2: HasStickDeflection com short.MinValue (-32768) não deve lançar OverflowException
+            Assert(GamepadInputService.HasStickDeflection(short.MinValue, 0), "short.MinValue deve indicar deflexão sem OverflowException");
+            Assert(GamepadInputService.HasStickDeflection(0, short.MinValue), "short.MinValue no Y deve indicar deflexão sem OverflowException");
+            Assert(!GamepadInputService.HasStickDeflection(0, 0), "Centro (0,0) não deve indicar deflexão");
+
+            // 2. Fritchii classificado como emulador
+            Assert(StoreGameScanner.TryClassifyEmulatorExecutable(@"C:\Games\Fritchii\fritchii.exe", out string emu) && emu == "Fritchii",
+                "Fritchii deveria ser classificado como emulador");
+
+            // 3. GameConfidence 3 níveis
+            string tempDir = Path.Combine(Path.GetTempPath(), "RestPlayConfidenceTest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var mgr = new QuickResumeManager(new AppSettings(), tempDir);
+                Assert(mgr.ClassifyWindowConfidence(new TrackedWindowInfo { ProcessName = "olk" }) == GameConfidence.Blocked,
+                    "olk (Outlook) deveria ser Blocked");
+                Assert(mgr.ClassifyWindowConfidence(new TrackedWindowInfo { ProcessName = "OUTLOOK" }) == GameConfidence.Blocked,
+                    "OUTLOOK deveria ser Blocked");
+                Assert(mgr.ClassifyWindowConfidence(new TrackedWindowInfo { ProcessName = "fritchii", ExecutablePath = @"C:\Games\Fritchii\fritchii.exe" }) == GameConfidence.Confirmed,
+                    "Fritchii deveria ser Confirmed");
+                Assert(mgr.ClassifyWindowConfidence(new TrackedWindowInfo { ProcessName = "myrandomtool", ExecutablePath = @"C:\Tools\myrandomtool.exe" }) == GameConfidence.Unconfirmed,
+                    "App desconhecido deveria ser Unconfirmed");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+
+            // 4. CompanionWindows serializa/desserializa corretamente
+            var slot = new SuspendedSlot
+            {
+                SlotNumber = 1,
+                ProcessId = 1234,
+                ProcessName = "fritchii",
+                CompanionWindows = new List<CompanionWindowState>
+                {
+                    new CompanionWindowState { WindowHandle = 99999, WasTopMost = true }
+                }
+            };
+            string json = System.Text.Json.JsonSerializer.Serialize(slot);
+            var restored = System.Text.Json.JsonSerializer.Deserialize<SuspendedSlot>(json);
+            Assert(restored != null && restored.CompanionWindows.Count == 1 && restored.CompanionWindows[0].WindowHandle == 99999 && restored.CompanionWindows[0].WasTopMost,
+                "CompanionWindows deveria persistir em JSON");
         }
     }
 }

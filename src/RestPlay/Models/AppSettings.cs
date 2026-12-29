@@ -39,6 +39,42 @@ namespace RestPlay.Models
         public List<string> NeverCloseSteamGameKeys { get; set; } = new List<string>();
         public Dictionary<string, string> CustomCoverOverrides { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public List<InstalledGame> PinnedGames { get; set; } = new List<InstalledGame>();
+        private static readonly string[] BuiltInDesktopExclusions =
+        {
+            "RestPlay",
+            "PcQuickResume",
+            "Antigravity",
+            "olk",
+            "OUTLOOK",
+            "Teams",
+            "ms-teams",
+            "Slack",
+            "Discord",
+            "Spotify",
+            "Telegram",
+            "WhatsApp",
+            "Thunderbird",
+            "WINWORD",
+            "EXCEL",
+            "POWERPNT",
+            "ONENOTE",
+            "Acrobat",
+            "AcroRd32",
+            "Notepad",
+            "notepad++",
+            "obs64",
+            "AnyDesk",
+            "TeamViewer",
+            "mmc",
+            "regedit",
+            "SnippingTool",
+            "ScreenClippingHost",
+            "SystemSettings",
+            "LockApp",
+            "CalculatorApp",
+            "sentry"
+        };
+
         public List<string> IgnoredProcessNames { get; set; } = new List<string>
         {
             "explorer",
@@ -74,7 +110,36 @@ namespace RestPlay.Models
             "devenv",
             "msedge",
             "chrome",
-            "firefox"
+            "firefox",
+            "olk",
+            "OUTLOOK",
+            "Teams",
+            "ms-teams",
+            "Slack",
+            "Discord",
+            "Spotify",
+            "Telegram",
+            "WhatsApp",
+            "Thunderbird",
+            "WINWORD",
+            "EXCEL",
+            "POWERPNT",
+            "ONENOTE",
+            "Acrobat",
+            "AcroRd32",
+            "Notepad",
+            "notepad++",
+            "obs64",
+            "AnyDesk",
+            "TeamViewer",
+            "mmc",
+            "regedit",
+            "SnippingTool",
+            "ScreenClippingHost",
+            "SystemSettings",
+            "LockApp",
+            "CalculatorApp",
+            "sentry"
         };
 
         public static string GetDefaultDataDirectory()
@@ -108,12 +173,11 @@ namespace RestPlay.Models
                             ? new Dictionary<string, string>(loaded.CustomCoverOverrides, StringComparer.OrdinalIgnoreCase)
                             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                         loaded.IgnoredProcessNames ??= new AppSettings().IgnoredProcessNames;
-                        if (!loaded.IgnoredProcessNames.Contains("RestPlay", StringComparer.OrdinalIgnoreCase))
-                            loaded.IgnoredProcessNames.Add("RestPlay");
-                        if (!loaded.IgnoredProcessNames.Contains("PcQuickResume", StringComparer.OrdinalIgnoreCase))
-                            loaded.IgnoredProcessNames.Add("PcQuickResume");
-                        if (!loaded.IgnoredProcessNames.Contains("Antigravity", StringComparer.OrdinalIgnoreCase))
-                            loaded.IgnoredProcessNames.Add("Antigravity");
+                        foreach (string excluded in BuiltInDesktopExclusions)
+                        {
+                            if (!loaded.IgnoredProcessNames.Contains(excluded, StringComparer.OrdinalIgnoreCase))
+                                loaded.IgnoredProcessNames.Add(excluded);
+                        }
                         loaded.SteamGridDbApiKey ??= string.Empty;
                         loaded.SentryDsn ??= string.Empty;
                         if (string.IsNullOrWhiteSpace(loaded.LibrarySortMode))

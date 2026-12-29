@@ -139,6 +139,9 @@ namespace RestPlay.Services
             _timer.Tick -= OnTick;
         }
 
+        public static bool HasStickDeflection(short lx, short ly) =>
+            Math.Abs((int)lx) > StickDeadzone || Math.Abs((int)ly) > StickDeadzone;
+
         private void OnTick(object? sender, EventArgs e)
         {
             if (_winMmRescanStopwatch.ElapsedMilliseconds >= 2000)
@@ -248,7 +251,7 @@ namespace RestPlay.Services
             }
 
             ushort rawButtons = (ushort)buttons;
-            bool hasStickMotion = Math.Abs(pad.ThumbLX) > StickDeadzone || Math.Abs(pad.ThumbLY) > StickDeadzone;
+            bool hasStickMotion = HasStickDeflection(pad.ThumbLX, pad.ThumbLY);
             if (rawButtons != 0 || hasStickMotion)
             {
                 MarkPhysicalInput();
@@ -341,8 +344,7 @@ namespace RestPlay.Services
 
                     bool hasInput =
                         candidate.Buttons != NativeMethods.XInputButtons.None ||
-                        Math.Abs(candidate.ThumbLX) > StickDeadzone ||
-                        Math.Abs(candidate.ThumbLY) > StickDeadzone;
+                        HasStickDeflection(candidate.ThumbLX, candidate.ThumbLY);
 
                     if (hasInput)
                         return candidate;
@@ -404,8 +406,7 @@ namespace RestPlay.Services
 
                 bool hasInput =
                     mappedButtons != NativeMethods.XInputButtons.None ||
-                    Math.Abs(lx) > StickDeadzone ||
-                    Math.Abs(ly) > StickDeadzone;
+                    HasStickDeflection(lx, ly);
 
                 if (hasInput)
                     return candidate;

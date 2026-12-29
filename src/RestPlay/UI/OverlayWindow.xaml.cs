@@ -16,6 +16,13 @@ using RestPlay.Services;
 
 namespace RestPlay.UI
 {
+    public enum CustomAlertResult
+    {
+        Cancel,
+        Secondary,
+        Primary
+    }
+
     public partial class OverlayWindow : Window
     {
         private readonly AppSettings _settings;
@@ -53,6 +60,15 @@ namespace RestPlay.UI
         private bool _isAboutOpen;
         private bool _isSlotConfirmOpen;
         private SuspendedSlot? _pendingConfirmSlot;
+        private bool _canSwapInSlotConfirm;
+        private IntPtr _pendingSwapTargetHwnd;
+
+        private bool _isCustomAlertOpen;
+        private System.Threading.Tasks.TaskCompletionSource<CustomAlertResult>? _customAlertTcs;
+        private int _customAlertFocusedIndex = 2;
+
+        public bool AllowRealClose { get; set; }
+        public bool IsPermanentlyClosed { get; private set; }
 
         private InstalledGame? _selectedDetailGame;
         private string? _editingDetailSessionId;
@@ -225,6 +241,15 @@ namespace RestPlay.UI
             AboutDescriptionText.Text = Loc.Pick(
                 "Utilitário leve e gratuito para Windows inspirado no modo descanso dos consoles (PS5 / Switch), criado para pausar jogos longos offline sem save livre e liberar recursos da máquina para multitarefa — com suporte a Sunshine/Moonlight e RDP.",
                 "Lightweight, free open-source Windows utility inspired by console rest mode (PS5 / Switch). Freeze long offline games without free saves and free up CPU/GPU/RAM for multitasking — with Sunshine/Moonlight and RDP support.");
+
+            AboutSupportHeaderText.Text = Loc.Pick(
+                "APOIE O PROJETO • GRATUITO & OPEN SOURCE",
+                "SUPPORT THE PROJECT • FREE & OPEN SOURCE");
+            AboutSupportBodyText.Text = Loc.Pick(
+                "Curtiu o RestPlay? Deixar uma ⭐ estrela no GitHub ajuda outros jogadores a encontrarem o projeto — e se quiser dar uma força nos custos de desenvolvimento, você pode me pagar um café.",
+                "Enjoying RestPlay? Leaving a ⭐ star on GitHub helps other gamers discover it — and if you'd like to help cover development costs, you can buy me a coffee.");
+            StarGitHubButton.Content = Loc.Pick("⭐ Deixar Estrela no GitHub", "⭐ Star on GitHub");
+            BuyCoffeeButton.Content = Loc.Pick("☕ Buy Me a Coffee", "☕ Buy Me a Coffee");
 
             UpdateSortButtonText();
             UpdateViewModeButtonText();
@@ -559,10 +584,33 @@ namespace RestPlay.UI
                 NativeMethods.ForceForegroundWindow(hwnd, _manager.IsProcessPaused);
         }
 
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            if (!AllowRealClose)
+            {
+                e.Cancel = true;
+                ForceCloseOverlay();
+                return;
+            }
+            base.OnClosing(e);
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            IsPermanentlyClosed = true;
+            base.OnClosed(e);
+        }
+
         public void HideOverlay()
         {
             if ((Environment.TickCount64 - _overlayOpenedTick) < 200)
                 return;
+
+            if (_isCustomAlertOpen)
+            {
+                ResolveCustomAlert(CustomAlertResult.Cancel);
+                return;
+            }
 
             if (_isSlotConfirmOpen)
             {
@@ -1505,9 +1553,12 @@ namespace RestPlay.UI
             _pendingConfirmSlot = slot;
             _isSlotConfirmOpen = true;
 
-            var activeGame = _manager.GetPausableActiveGame();
-            if (activeGame != null && activeGame.ProcessId == slot.ProcessId)
-                activeGame = null;
+            var confirmedActive = _manager.GetConfirmedActiveGame();
+            if (confirmedActive != null && confirmedActive.ProcessId == slot.ProcessId)
+                confirmedActive = null;
+
+            _canSwapInSlotConfirm = confirmedActive != null;
+            _pendingSwapTargetHwnd = confirmedActive?.WindowHandle ?? IntPtr.Zero;
 
             var bmp = LoadImageCached(slot.ThumbnailPath, 480);
             if (bmp != null)
@@ -1522,24 +1573,33 @@ namespace RestPlay.UI
             }
 
             bool isKeyboard = _currentPrompts.Kind == ControlProfileKind.Keyboard;
-            if (activeGame != null)
+            SlotConfirmBadgeText.Text = Loc.Format("CONFIRMAR RETOMADA • SLOT {0}", "CONFIRM RESUME • SLOT {0}", slot.SlotNumber);
+            SlotConfirmTitleText.Text = Loc.Format("Retomar '{0}'?", "Resume '{0}'?", slot.DisplayTitle);
+
+            if (confirmedActive != null)
             {
-                SlotConfirmBadgeText.Text = $"TROCA DE JOGO (SWAP) • SLOT {slot.SlotNumber}";
-                SlotConfirmTitleText.Text = $"Trocar para '{slot.DisplayTitle}'?";
-                SlotConfirmMessageText.Text = $"O jogo atual '{activeGame.WindowTitle}' será congelado no Quick Resume e '{slot.DisplayTitle}' será retomado imediatamente.";
-                SlotConfirmPrimaryButton.Content = isKeyboard ? "⇄ Fazer Swap (Enter)" : $"⇄ {_currentPrompts.Confirm} Fazer Swap";
-                SlotConfirmResumeOnlyButton.Visibility = Visibility.Visible;
+                SlotConfirmMessageText.Text = Loc.Format(
+                    "Descongelar '{0}' ({1} • {2}).\nSe quiser, você também pode fazer Swap pausando '{3}' no lugar.",
+                    "Unfreeze '{0}' ({1} • {2}).\nOptionally, you can Swap by freezing '{3}' in its place.",
+                    slot.DisplayTitle, slot.PausedDurationDisplay, slot.RamSavedDisplay, confirmedActive.WindowTitle);
+                SlotConfirmSwapButton.Content = isKeyboard
+                    ? Loc.Pick("⇄ Fazer Swap", "⇄ Swap")
+                    : $"⇄ {_currentPrompts.Pause} {Loc.Pick("Fazer Swap", "Swap")}";
+                SlotConfirmSwapButton.Visibility = Visibility.Visible;
             }
             else
             {
-                SlotConfirmBadgeText.Text = $"CONFIRMAR RETOMADA • SLOT {slot.SlotNumber}";
-                SlotConfirmTitleText.Text = $"Retomar '{slot.DisplayTitle}'?";
-                SlotConfirmMessageText.Text = $"Descongelar '{slot.DisplayTitle}' ({slot.PausedDurationDisplay} • {slot.RamSavedDisplay}) e voltar para o jogo agora?";
-                SlotConfirmPrimaryButton.Content = isKeyboard ? "▶ Retomar jogo (Enter)" : $"▶ {_currentPrompts.Confirm} Retomar jogo";
-                SlotConfirmResumeOnlyButton.Visibility = Visibility.Collapsed;
+                SlotConfirmMessageText.Text = Loc.Format(
+                    "Descongelar '{0}' ({1} • {2}) e voltar para o jogo agora?",
+                    "Unfreeze '{0}' ({1} • {2}) and return to the game now?",
+                    slot.DisplayTitle, slot.PausedDurationDisplay, slot.RamSavedDisplay);
+                SlotConfirmSwapButton.Visibility = Visibility.Collapsed;
             }
 
-            SlotConfirmCancelButton.Content = $"{_currentPrompts.Cancel} Cancelar";
+            SlotConfirmPrimaryButton.Content = isKeyboard
+                ? Loc.Pick("▶ Retomar jogo (Enter)", "▶ Resume game (Enter)")
+                : $"▶ {_currentPrompts.Confirm} {Loc.Pick("Retomar jogo", "Resume game")}";
+            SlotConfirmCancelButton.Content = $"{_currentPrompts.Cancel} {Loc.Pick("Cancelar", "Cancel")}";
             SlotConfirmModal.Visibility = Visibility.Visible;
         }
 
@@ -1547,13 +1607,20 @@ namespace RestPlay.UI
         {
             _isSlotConfirmOpen = false;
             _pendingConfirmSlot = null;
+            _canSwapInSlotConfirm = false;
+            _pendingSwapTargetHwnd = IntPtr.Zero;
             SlotConfirmModal.Visibility = Visibility.Collapsed;
         }
 
-        private async System.Threading.Tasks.Task ExecuteConfirmedSlotResumeAsync(int slotNumber, bool allowSwapWithActive)
+        private async System.Threading.Tasks.Task ExecuteConfirmedSlotResumeAsync(
+            int slotNumber,
+            bool allowSwapWithActive,
+            IntPtr explicitSwapHwnd = default)
         {
             IntPtr activeHwnd = allowSwapWithActive
-                ? (_manager.GetPausableActiveGame()?.WindowHandle ?? IntPtr.Zero)
+                ? (explicitSwapHwnd != IntPtr.Zero
+                    ? explicitSwapHwnd
+                    : (_manager.GetConfirmedActiveGame()?.WindowHandle ?? IntPtr.Zero))
                 : IntPtr.Zero;
 
             var slot = _manager.Slots.FirstOrDefault(s => s.SlotNumber == slotNumber);
@@ -1575,16 +1642,81 @@ namespace RestPlay.UI
             if (_pendingConfirmSlot == null)
                 return;
             int slotNum = _pendingConfirmSlot.SlotNumber;
-            await ExecuteConfirmedSlotResumeAsync(slotNum, allowSwapWithActive: true);
-        }
-
-        private async void OnSlotConfirmResumeOnlyClick(object sender, RoutedEventArgs e)
-        {
-            if (_pendingConfirmSlot == null)
-                return;
-            int slotNum = _pendingConfirmSlot.SlotNumber;
             await ExecuteConfirmedSlotResumeAsync(slotNum, allowSwapWithActive: false);
         }
+
+        private async void OnSlotConfirmSwapClick(object sender, RoutedEventArgs e)
+        {
+            if (_pendingConfirmSlot == null || !_canSwapInSlotConfirm)
+                return;
+            int slotNum = _pendingConfirmSlot.SlotNumber;
+            IntPtr swapHwnd = _pendingSwapTargetHwnd;
+            await ExecuteConfirmedSlotResumeAsync(slotNum, allowSwapWithActive: true, explicitSwapHwnd: swapHwnd);
+        }
+
+        public System.Threading.Tasks.Task<CustomAlertResult> ShowCustomAlertAsync(
+            string badge,
+            string title,
+            string message,
+            string primaryText,
+            string cancelText,
+            string? secondaryText = null,
+            bool isWarning = false)
+        {
+            HideHelpPopover();
+            _customAlertTcs?.TrySetResult(CustomAlertResult.Cancel);
+            var tcs = new System.Threading.Tasks.TaskCompletionSource<CustomAlertResult>();
+            _customAlertTcs = tcs;
+            _isCustomAlertOpen = true;
+
+            var accent = isWarning
+                ? Color.FromRgb(245, 158, 11)
+                : Color.FromRgb(56, 189, 248);
+            CustomAlertCardBorder.BorderBrush = new SolidColorBrush(accent);
+            CustomAlertBadgeText.Foreground = new SolidColorBrush(accent);
+            CustomAlertBadgeText.Text = badge;
+            CustomAlertTitleText.Text = title;
+            CustomAlertMessageText.Text = message;
+            CustomAlertPrimaryButton.Content = primaryText;
+            CustomAlertCancelButton.Content = cancelText;
+
+            if (!string.IsNullOrWhiteSpace(secondaryText))
+            {
+                CustomAlertSecondaryButton.Content = secondaryText;
+                CustomAlertSecondaryButton.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                CustomAlertSecondaryButton.Visibility = Visibility.Collapsed;
+            }
+
+            _customAlertFocusedIndex = 2;
+            UpdateCustomAlertButtonHighlight();
+            CustomAlertModal.Visibility = Visibility.Visible;
+            return tcs.Task;
+        }
+
+        private void UpdateCustomAlertButtonHighlight()
+        {
+            var focusBrush = new SolidColorBrush(Color.FromRgb(248, 250, 252));
+            CustomAlertCancelButton.BorderBrush = _customAlertFocusedIndex == 0 ? focusBrush : new SolidColorBrush(Color.FromRgb(55, 65, 81));
+            CustomAlertSecondaryButton.BorderBrush = _customAlertFocusedIndex == 1 ? focusBrush : new SolidColorBrush(Color.FromRgb(55, 65, 81));
+            CustomAlertPrimaryButton.BorderBrush = _customAlertFocusedIndex == 2 ? focusBrush : new SolidColorBrush(Color.FromRgb(56, 189, 248));
+        }
+
+        private void ResolveCustomAlert(CustomAlertResult result)
+        {
+            _isCustomAlertOpen = false;
+            CustomAlertModal.Visibility = Visibility.Collapsed;
+            var tcs = _customAlertTcs;
+            _customAlertTcs = null;
+            tcs?.TrySetResult(result);
+        }
+
+        private void OnCustomAlertCancelClick(object sender, RoutedEventArgs e) => ResolveCustomAlert(CustomAlertResult.Cancel);
+        private void OnCustomAlertSecondaryClick(object sender, RoutedEventArgs e) => ResolveCustomAlert(CustomAlertResult.Secondary);
+        private void OnCustomAlertPrimaryClick(object sender, RoutedEventArgs e) => ResolveCustomAlert(CustomAlertResult.Primary);
+        private void OnCustomAlertBackdropClick(object sender, MouseButtonEventArgs e) => ResolveCustomAlert(CustomAlertResult.Cancel);
 
         private void OnSlotConfirmCancelClick(object sender, RoutedEventArgs e) => CloseSlotConfirmModal();
         private void OnSlotConfirmBackdropClick(object sender, MouseButtonEventArgs e) => CloseSlotConfirmModal();
@@ -1798,16 +1930,18 @@ namespace RestPlay.UI
                     Padding = new Thickness(9, 3, 9, 3),
                     FontSize = 11.5
                 };
-                delBtn.Click += (_, __) =>
+                delBtn.Click += async (_, __) =>
                 {
                     if (session.ActiveSeconds > 900)
                     {
-                        var confirm = MessageBox.Show(
-                            $"Excluir a sessão de {session.DurationDisplay}?",
-                            "Confirmar exclusão",
-                            MessageBoxButton.YesNo,
-                            MessageBoxImage.Question);
-                        if (confirm != MessageBoxResult.Yes)
+                        var confirm = await ShowCustomAlertAsync(
+                            Loc.Pick("CONFIRMAR EXCLUSÃO", "CONFIRM DELETE"),
+                            Loc.Format("Excluir sessão de {0}?", "Delete {0} session?", session.DurationDisplay),
+                            Loc.Pick("O tempo total será recalculado imediatamente.", "Total playtime will be recalculated immediately."),
+                            primaryText: Loc.Pick("Excluir", "Delete"),
+                            cancelText: Loc.Pick("Cancelar", "Cancel"),
+                            isWarning: true);
+                        if (confirm != CustomAlertResult.Primary)
                             return;
                     }
                     _playtime.DeleteSession(session.Id);
@@ -2100,6 +2234,27 @@ namespace RestPlay.UI
         // ==============================
         public void HandleGamepadDirection(GamepadDirection dir)
         {
+            if (_isCustomAlertOpen)
+            {
+                bool hasSecondary = CustomAlertSecondaryButton.Visibility == Visibility.Visible;
+                if (dir == GamepadDirection.Left)
+                {
+                    if (_customAlertFocusedIndex == 2)
+                        _customAlertFocusedIndex = hasSecondary ? 1 : 0;
+                    else if (_customAlertFocusedIndex == 1)
+                        _customAlertFocusedIndex = 0;
+                }
+                else if (dir == GamepadDirection.Right)
+                {
+                    if (_customAlertFocusedIndex == 0)
+                        _customAlertFocusedIndex = hasSecondary ? 1 : 2;
+                    else if (_customAlertFocusedIndex == 1)
+                        _customAlertFocusedIndex = 2;
+                }
+                UpdateCustomAlertButtonHighlight();
+                return;
+            }
+
             if (_isSettingsOpen || _isAboutOpen || _isGameDetailsOpen || _isSlotConfirmOpen)
                 return;
 
@@ -2201,10 +2356,22 @@ namespace RestPlay.UI
 
         public async void HandleGamepadA()
         {
+            if (_isCustomAlertOpen)
+            {
+                var res = _customAlertFocusedIndex switch
+                {
+                    0 => CustomAlertResult.Cancel,
+                    1 => CustomAlertResult.Secondary,
+                    _ => CustomAlertResult.Primary
+                };
+                ResolveCustomAlert(res);
+                return;
+            }
+
             if (_isSlotConfirmOpen && _pendingConfirmSlot != null)
             {
                 int pendingSlotNum = _pendingConfirmSlot.SlotNumber;
-                await ExecuteConfirmedSlotResumeAsync(pendingSlotNum, allowSwapWithActive: true);
+                await ExecuteConfirmedSlotResumeAsync(pendingSlotNum, allowSwapWithActive: false);
                 return;
             }
 
@@ -2240,6 +2407,17 @@ namespace RestPlay.UI
 
         public async void HandleGamepadX()
         {
+            if (_isCustomAlertOpen)
+                return;
+
+            if (_isSlotConfirmOpen && _pendingConfirmSlot != null && _canSwapInSlotConfirm)
+            {
+                int pendingSlotNum = _pendingConfirmSlot.SlotNumber;
+                IntPtr swapHwnd = _pendingSwapTargetHwnd;
+                await ExecuteConfirmedSlotResumeAsync(pendingSlotNum, allowSwapWithActive: true, explicitSwapHwnd: swapHwnd);
+                return;
+            }
+
             if (_isSettingsOpen || _isHistoryOpen || _isAboutOpen || _isSlotConfirmOpen)
                 return;
 
@@ -2297,7 +2475,9 @@ namespace RestPlay.UI
             }
         }
 
-        private async System.Threading.Tasks.Task PauseActiveAsync(int? preferredSlotNumber = null)
+        public async System.Threading.Tasks.Task RequestPauseWithValidationAsync(
+            TrackedWindowInfo? target,
+            int? preferredSlotNumber = null)
         {
             if (_manager.IsBusy)
             {
@@ -2305,13 +2485,61 @@ namespace RestPlay.UI
                 return;
             }
 
-            var active = _manager.GetPausableActiveGame();
+            var active = target ?? _manager.GetPausableActiveGame();
             if (active == null)
             {
                 StatusText.Text = preferredSlotNumber.HasValue
                     ? $"Slot {preferredSlotNumber.Value} está vazio — nenhum jogo em execução no momento para salvar nele."
                     : "Nenhum jogo em execução atrás do menu para pausar.";
                 return;
+            }
+
+            var confidence = _manager.ClassifyWindowConfidence(active);
+            if (confidence == GameConfidence.Blocked)
+            {
+                StatusText.Text = Loc.Format("'{0}' está na lista de apps de desktop ignorados.", "'{0}' is in the ignored desktop apps list.", active.ProcessName);
+                return;
+            }
+
+            if (confidence == GameConfidence.Unconfirmed)
+            {
+                if (!IsVisible)
+                    PrepareAndShow();
+
+                var choice = await ShowCustomAlertAsync(
+                    Loc.Pick("JANELA NÃO RECONHECIDA COMO JOGO", "UNRECOGNIZED APPLICATION"),
+                    Loc.Format("Pausar '{0}'?", "Pause '{0}'?", active.WindowTitle),
+                    Loc.Format(
+                        "O processo '{0}.exe' não foi identificado na sua biblioteca de jogos ou emuladores.\nDeseja congelá-lo mesmo assim?",
+                        "Process '{0}.exe' was not recognized in your games or emulators library.\nDo you want to freeze it anyway?",
+                        active.ProcessName),
+                    primaryText: Loc.Pick("Pausar e Fixar como Jogo", "Pause & Pin as Game"),
+                    cancelText: Loc.Pick("Cancelar", "Cancel"),
+                    secondaryText: Loc.Pick("Pausar esta vez", "Pause once"),
+                    isWarning: true);
+
+                if (choice == CustomAlertResult.Cancel)
+                    return;
+
+                if (choice == CustomAlertResult.Primary && !string.IsNullOrWhiteSpace(active.ExecutablePath))
+                {
+                    if (!_settings.PinnedGames.Any(g => string.Equals(g.ExecutablePath, active.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _settings.PinnedGames.Add(new InstalledGame
+                        {
+                            Id = $"pin:{active.ProcessName}",
+                            Name = active.WindowTitle,
+                            Store = active.StoreName == "PC" ? "Fixado" : active.StoreName,
+                            LaunchTarget = active.ExecutablePath,
+                            ExecutablePath = active.ExecutablePath,
+                            WorkingDirectory = Path.GetDirectoryName(active.ExecutablePath) ?? string.Empty,
+                            InstallLocation = Path.GetDirectoryName(active.ExecutablePath) ?? string.Empty,
+                            IsPinned = true
+                        });
+                        _settings.Save();
+                        ReloadLibrary();
+                    }
+                }
             }
 
             StatusText.Text = preferredSlotNumber.HasValue
@@ -2325,6 +2553,11 @@ namespace RestPlay.UI
             }
             string fullMsg = string.IsNullOrWhiteSpace(extra) ? result.Message : $"{result.Message} {extra}";
             RefreshAll(fullMsg);
+        }
+
+        private async System.Threading.Tasks.Task PauseActiveAsync(int? preferredSlotNumber = null)
+        {
+            await RequestPauseWithValidationAsync(null, preferredSlotNumber);
         }
 
         private async void OnPauseActiveClick(object sender, RoutedEventArgs e) => await PauseActiveAsync();
@@ -2802,6 +3035,8 @@ namespace RestPlay.UI
         private void OnOpenAuthorGitHubClick(object sender, RoutedEventArgs e) => OpenUrl(UpdateService.AuthorProfileUrl);
         private void OnOpenRepoGitHubClick(object sender, RoutedEventArgs e) => OpenUrl(UpdateService.RepoPageUrl);
         private void OnOpenReleasesGitHubClick(object sender, RoutedEventArgs e) => OpenUrl(UpdateService.ReleasesPageUrl);
+        private void OnStarGitHubClick(object sender, RoutedEventArgs e) => OpenUrl(UpdateService.RepoPageUrl);
+        private void OnBuyCoffeeClick(object sender, RoutedEventArgs e) => OpenUrl(UpdateService.BuyMeACoffeeUrl);
 
         private void OnOpenDataFolderClick(object sender, RoutedEventArgs e)
         {
@@ -3117,16 +3352,18 @@ namespace RestPlay.UI
             }
         }
 
-        private void DeleteHistorySessionWithGuard(PlaySessionRecord session)
+        private async void DeleteHistorySessionWithGuard(PlaySessionRecord session)
         {
             if (session.ActiveSeconds > 900)
             {
-                var confirm = MessageBox.Show(
-                    $"Excluir a sessão de '{session.GameTitle}' ({session.DurationDisplay})?\nO tempo total será recalculado imediatamente.",
-                    "Confirmar exclusão",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
-                if (confirm != MessageBoxResult.Yes)
+                var confirm = await ShowCustomAlertAsync(
+                    Loc.Pick("CONFIRMAR EXCLUSÃO", "CONFIRM DELETE"),
+                    Loc.Format("Excluir sessão de '{0}'?", "Delete session for '{0}'?", session.GameTitle),
+                    Loc.Format("Duração: {0}\nO tempo total será recalculado imediatamente.", "Duration: {0}\nTotal playtime will be recalculated immediately.", session.DurationDisplay),
+                    primaryText: Loc.Pick("Excluir", "Delete"),
+                    cancelText: Loc.Pick("Cancelar", "Cancel"),
+                    isWarning: true);
+                if (confirm != CustomAlertResult.Primary)
                     return;
             }
 
@@ -3224,14 +3461,17 @@ namespace RestPlay.UI
             StatusText.Text = msg;
         }
 
-        private void OnHibernateClick(object sender, RoutedEventArgs e)
+        private async void OnHibernateClick(object sender, RoutedEventArgs e)
         {
-            var answer = MessageBox.Show(
-                "Hibernar o PC agora (0W de consumo)?\nSeus jogos nos slots serão restaurados ao religar via Wake-on-LAN.",
-                "PC Quick Resume",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-            if (answer != MessageBoxResult.Yes)
+            var answer = await ShowCustomAlertAsync(
+                Loc.Pick("HIBERNAR PC (0W)", "HIBERNATE PC (0W)"),
+                Loc.Pick("Hibernar o computador agora?", "Hibernate the PC now?"),
+                Loc.Pick(
+                    "O consumo cai para 0W e seus jogos pausados nos slots serão preservados no hiberfil.sys para retomar ao religar (inclusive via Wake-on-LAN).",
+                    "Power draw drops to 0W and your paused games remain saved in hiberfil.sys to resume on wake (including Wake-on-LAN)."),
+                primaryText: Loc.Pick("Hibernar agora", "Hibernate now"),
+                cancelText: Loc.Pick("Cancelar", "Cancel"));
+            if (answer != CustomAlertResult.Primary)
                 return;
 
             BeforeHibernate?.Invoke();
