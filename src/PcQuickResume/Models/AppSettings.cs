@@ -9,8 +9,8 @@ namespace PcQuickResume.Models
     public sealed class AppSettings
     {
         public int MaxSlots { get; set; } = 3;
-        public string ToggleOverlayHotkey { get; set; } = "Ctrl+Alt+Q";
-        public string QuickPauseHotkey { get; set; } = "Ctrl+Alt+P";
+        public string ToggleOverlayHotkey { get; set; } = "Ctrl+Shift+Q / Ctrl+F9";
+        public string QuickPauseHotkey { get; set; } = "Ctrl+Shift+P / Ctrl+F10";
         public string EmergencyResumeAllHotkey { get; set; } = "Ctrl+Alt+Shift+R";
         public string GamepadCombo { get; set; } = "Back+RightThumb";
         public int ComboHoldMs { get; set; } = 450;
@@ -21,6 +21,7 @@ namespace PcQuickResume.Models
         public bool HideSteamUtilities { get; set; } = true;
         public bool SwapConfirmCancelButtons { get; set; } = false;
         public bool CloseSteamWhenPaused { get; set; } = false;
+        public bool AutoRestoreKeyboardLayout { get; set; } = true;
         public string LibrarySortMode { get; set; } = "Recent";
         public List<string> CustomGameFolders { get; set; } = GetDefaultCustomGameFolders();
         public List<InstalledGame> PinnedGames { get; set; } = new List<InstalledGame>();

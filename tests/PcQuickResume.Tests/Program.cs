@@ -32,6 +32,7 @@ namespace PcQuickResume.Tests
             RunTest("StoreGameScanner.ScanAll + Ludoteca artwork", TestScannerSmoke);
             RunTest("PlaytimeTrackerService lifecycle, edit & delete", TestPlaytimeTracker);
             RunTest("SteamClientController utility exclusion", TestSteamUtilityExclusion);
+            RunTest("InputGuardService layout detection & preferred accent HKL", TestInputGuard);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -309,6 +310,29 @@ namespace PcQuickResume.Tests
                 "SteamVR deveria ser reconhecido como utilitário");
             Assert(!SteamClientController.IsUtilityPath(@"D:\SteamLibrary\steamapps\common\Valheim\valheim.exe", games),
                 "Valheim não deveria ser utilitário");
+        }
+
+        private static void TestInputGuard()
+        {
+            var rawUs = new IntPtr(unchecked((int)0x04090409));
+            var ptBrUsIntl = new IntPtr(unchecked((int)0xF0010416));
+            var enUsIntl = new IntPtr(unchecked((int)0xF0010409));
+            var abnt2 = new IntPtr(unchecked((int)0xF0100416));
+
+            Assert(InputGuardService.IsIntrusiveRawUsLayout(rawUs), "0x04090409 deve ser detectado como layout bruto sem acentos");
+            Assert(!InputGuardService.IsIntrusiveRawUsLayout(ptBrUsIntl), "PT-BR US-Int não é intruso");
+            Assert(!InputGuardService.IsIntrusiveRawUsLayout(enUsIntl), "EN US-Int não é intruso");
+            Assert(!InputGuardService.IsIntrusiveRawUsLayout(abnt2), "ABNT2 não é intruso");
+
+            var selected = InputGuardService.SelectPreferredAccentLayout(new[] { rawUs, abnt2, ptBrUsIntl, enUsIntl });
+            Assert(selected == ptBrUsIntl, $"Esperava PT-BR US-Int (0xF0010416), obteve 0x{selected.ToInt64():X}");
+
+            var selectedFallback = InputGuardService.SelectPreferredAccentLayout(new[] { rawUs, enUsIntl });
+            Assert(selectedFallback == enUsIntl, "Fallback deveria escolher EN US-Int");
+
+            using var guard = new InputGuardService();
+            Assert(guard.TryTriggerWithCooldown("test", 400), "Primeiro trigger deveria passar");
+            Assert(!guard.TryTriggerWithCooldown("test", 400), "Segundo trigger imediato deveria ser bloqueado pelo cooldown");
         }
 
         private static async Task TestSuspendResumeCycle()

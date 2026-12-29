@@ -29,6 +29,7 @@ namespace PcQuickResume
         private StoreGameScanner _scanner = new StoreGameScanner();
         private PlaytimeTrackerService _playtime = null!;
         private GamepadInputService _gamepad = null!;
+        private InputGuardService _inputGuard = null!;
         private RdpSessionService _rdpSession = new RdpSessionService();
         private OverlayWindow _overlay = null!;
         private DispatcherTimer _foregroundTimer = null!;
@@ -88,13 +89,23 @@ namespace PcQuickResume
             _manager.SetShutdownBlockWindowHandle(hwnd);
 
             _rdpSession.Attach(hwnd);
-            _rdpSession.ToggleOverlayHotkeyPressed += ToggleOverlay;
-            _rdpSession.QuickPauseHotkeyPressed += async () => await QuickPauseActiveGameAsync();
-            _rdpSession.EmergencyResumeAllHotkeyPressed += EmergencyResumeAll;
+            _rdpSession.ToggleOverlayHotkeyPressed += TriggerToggleOverlayDebounced;
+            _rdpSession.QuickPauseHotkeyPressed += TriggerQuickPauseDebounced;
+            _rdpSession.EmergencyResumeAllHotkeyPressed += TriggerEmergencyResumeAllDebounced;
             _rdpSession.RdpConnected += OnRdpConnected;
             _rdpSession.ConsoleConnected += () => Dispatcher.BeginInvoke(() => _overlay.RefreshSessionStatus());
             _rdpSession.SessionLocked += () => _isSessionLocked = true;
             _rdpSession.SessionUnlocked += () => _isSessionLocked = false;
+
+            _inputGuard = new InputGuardService();
+            _inputGuard.ToggleOverlayRequested += ToggleOverlay;
+            _inputGuard.QuickPauseRequested += async () => await QuickPauseActiveGameAsync();
+            _inputGuard.EmergencyResumeAllRequested += EmergencyResumeAll;
+            if (_settings.AutoRestoreKeyboardLayout)
+            {
+                _inputGuard.RestoreKeyboardAndCursor(unloadIntrusiveUsLayout: true);
+            }
+            _inputGuard.Start();
 
             _gamepad = new GamepadInputService(_settings.GamepadCombo, _settings.ComboHoldMs)
             {
@@ -125,6 +136,7 @@ namespace PcQuickResume
             _overlay.BeforeHibernate += () => _playtime.FlushAndStop();
             _overlay.GamePausedHook += OnGamePaused;
             _overlay.BeforeGameResumedHook += OnBeforeGameResumedAsync;
+            _overlay.RestoreKeyboardRequested += () => _inputGuard.RestoreKeyboardAndCursor(unloadIntrusiveUsLayout: true);
 
             _foregroundTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
@@ -171,14 +183,19 @@ namespace PcQuickResume
             _generatedIcon = CreateTrayIcon();
             var menu = new ContextMenuStrip();
 
-            menu.Items.Add("Abrir Overlay Quick Resume (Ctrl+Alt+Q)", null, (_, __) => ShowOverlay());
+            menu.Items.Add("Abrir Overlay Quick Resume (Ctrl+Shift+Q / Ctrl+F9)", null, (_, __) => ShowOverlay());
             menu.Items.Add("Histórico de Sessões de Jogo", null, (_, __) =>
             {
                 ShowOverlay();
                 _overlay.OpenHistoryModal();
             });
-            menu.Items.Add("Pausar Jogo Atual (Ctrl+Alt+P)", null, async (_, __) => await QuickPauseActiveGameAsync());
+            menu.Items.Add("Pausar Jogo Atual (Ctrl+Shift+P / Ctrl+F10)", null, async (_, __) => await QuickPauseActiveGameAsync());
             menu.Items.Add("Retomar Todos os Jogos (Ctrl+Alt+Shift+R)", null, (_, __) => EmergencyResumeAll());
+            menu.Items.Add("Restaurar Acentos / Teclado e Mouse", null, (_, __) =>
+            {
+                string msg = _inputGuard.RestoreKeyboardAndCursor(unloadIntrusiveUsLayout: true);
+                _trayIcon?.ShowBalloonTip(2500, "PC Quick Resume", msg, ToolTipIcon.Info);
+            });
             if (!_hasDebugPrivilege)
             {
                 menu.Items.Add("Reiniciar como Administrador (Game Pass / Jogos Admin)", null, (_, __) => RestartAsAdmin());
@@ -235,6 +252,24 @@ namespace PcQuickResume
             return Icon.FromHandle(hIcon);
         }
 
+        private void TriggerToggleOverlayDebounced()
+        {
+            if (_inputGuard.TryTriggerWithCooldown("toggle"))
+                ToggleOverlay();
+        }
+
+        private async void TriggerQuickPauseDebounced()
+        {
+            if (_inputGuard.TryTriggerWithCooldown("pause"))
+                await QuickPauseActiveGameAsync();
+        }
+
+        private void TriggerEmergencyResumeAllDebounced()
+        {
+            if (_inputGuard.TryTriggerWithCooldown("resume_all"))
+                EmergencyResumeAll();
+        }
+
         private void ToggleOverlay()
         {
             if (_overlay.IsVisible)
@@ -246,6 +281,8 @@ namespace PcQuickResume
         private void ShowOverlay()
         {
             _manager.TrackForegroundWindow();
+            if (_settings.AutoRestoreKeyboardLayout)
+                _inputGuard.RestoreKeyboardAndCursor(unloadIntrusiveUsLayout: true);
             _overlay.PrepareAndShow();
             _gamepad.IsOverlayOpen = true;
         }
@@ -285,6 +322,8 @@ namespace PcQuickResume
         private string OnGamePaused(SuspendedSlot slot)
         {
             _playtime.FinalizeSessionForProcess(slot.ProcessId);
+            if (_settings.AutoRestoreKeyboardLayout)
+                _inputGuard.RestoreKeyboardAndCursor(unloadIntrusiveUsLayout: true);
             if (_settings.CloseSteamWhenPaused && string.Equals(slot.StoreName, "Steam", StringComparison.OrdinalIgnoreCase))
             {
                 SteamClientController.CloseSteamForPausedSlot(_manager.Slots, _installedGames, out string steamMsg);
@@ -387,6 +426,7 @@ namespace PcQuickResume
             _playtimeTimer?.Stop();
             _playtime?.FlushAndStop();
             _foregroundTimer?.Stop();
+            _inputGuard?.Dispose();
             _gamepad?.Dispose();
             _rdpSession?.Dispose();
             if (_trayIcon != null)

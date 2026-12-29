@@ -138,8 +138,11 @@
                               Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
                     <CheckBox x:Name="CloseSteamCheck" Content="Fechar Steam ao pausar (parar horas)" Style="{StaticResource ToggleCheckStyle}"
                               Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
+                    <CheckBox x:Name="AutoRestoreKeyboardCheck" Content="Proteger acentos/teclado" Style="{StaticResource ToggleCheckStyle}"
+                              Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
+                    <Button Content="Restaurar acentos" Style="{StaticResource ActionButtonStyle}" Padding="10,4" FontSize="12" Click="OnRestoreKeyboardClick" />
                     <Button x:Name="SortModeButton" Content="Ordenar: Recentes" Style="{StaticResource ActionButtonStyle}" Padding="10,4" FontSize="12" Click="OnCycleSortModeClick" />
                     <Button Content="+ Pasta de jogos" Style="{StaticResource ActionButtonStyle}" Padding="10,4" FontSize="12" Click="OnAddFolderClick" />
                 </StackPanel>
@@ -154,7 +157,7 @@
         <Border Grid.Row="4" Margin="0,10,0,0" Padding="12,8" CornerRadius="8" Background="#161B22" BorderBrush="#30363D" BorderThickness="1">
             <DockPanel>
                 <TextBlock x:Name="StatusText" Text="Pronto." FontSize="13" Foreground="#E2E8F0" DockPanel.Dock="Left" />
-                <TextBlock Text="Switch/DS4/Xbox: L1 + R1 + Baixo  (ou Select + R3 / Home)   •   Teclado: Ctrl + Alt + Q"
+                <TextBlock Text="Controle: L1 + R1 + Baixo (ou Select + R3 / Home)   •   Teclado: Ctrl + Shift + Q (ou Ctrl + F9)"
                            FontSize="12" Foreground="#64748B" HorizontalAlignment="Right" DockPanel.Dock="Right" />
             </DockPanel>
         </Border>

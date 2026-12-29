@@ -47,6 +47,7 @@ namespace PcQuickResume.UI
         public event Action? BeforeHibernate;
         public event Func<SuspendedSlot, string>? GamePausedHook;
         public event Func<SuspendedSlot, System.Threading.Tasks.Task>? BeforeGameResumedHook;
+        public event Func<string>? RestoreKeyboardRequested;
 
         public OverlayWindow(
             AppSettings settings,
@@ -67,6 +68,7 @@ namespace PcQuickResume.UI
             HideUtilitiesCheck.IsChecked = _settings.HideSteamUtilities;
             SwapButtonsCheck.IsChecked = _settings.SwapConfirmCancelButtons;
             CloseSteamCheck.IsChecked = _settings.CloseSteamWhenPaused;
+            AutoRestoreKeyboardCheck.IsChecked = _settings.AutoRestoreKeyboardLayout;
             UpdateSortButtonText();
             _initializingOptions = false;
 
@@ -856,9 +858,16 @@ namespace PcQuickResume.UI
             _settings.HideSteamUtilities = HideUtilitiesCheck.IsChecked == true;
             _settings.SwapConfirmCancelButtons = SwapButtonsCheck.IsChecked == true;
             _settings.CloseSteamWhenPaused = CloseSteamCheck.IsChecked == true;
+            _settings.AutoRestoreKeyboardLayout = AutoRestoreKeyboardCheck.IsChecked == true;
             _settings.Save();
             SwapButtonsChanged?.Invoke(_settings.SwapConfirmCancelButtons);
             ApplyLibraryFilter();
+        }
+
+        private void OnRestoreKeyboardClick(object sender, RoutedEventArgs e)
+        {
+            string msg = RestoreKeyboardRequested?.Invoke() ?? "Layout de teclado restaurado.";
+            StatusText.Text = msg;
         }
 
         private void OnCycleSortModeClick(object sender, RoutedEventArgs e)

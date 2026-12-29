@@ -208,7 +208,8 @@ namespace PcQuickResume.Services
                 NativeMethods.SetTopMost(hwnd, false);
             }
 
-            // Sequência segura: minimizar enquanto o processo ainda está vivo (evita janela fantasma).
+            // Sequência segura: liberar mouse preso e minimizar enquanto o processo ainda está vivo (evita janela fantasma).
+            NativeMethods.ClipCursor(IntPtr.Zero);
             NativeMethods.ShowWindow(hwnd, NativeMethods.SW_MINIMIZE);
             await Task.Delay(220).ConfigureAwait(false);
 

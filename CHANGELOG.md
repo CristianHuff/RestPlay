@@ -4,6 +4,15 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.4.0] - 2026-12-28
+
+### Adicionado
+
+- **Detecção de atalhos via estado físico (`GetAsyncKeyState`, `InputGuardService`)**: contorna jogos que sequestram o teclado via *DirectInput* exclusivo, *RawInput* (`RIDEV_NOHOTKEYS`) ou *id Tech 5* (como *Wolfenstein: The Old Blood*), sem interferir em *dead keys*/acentos e com cooldown de `400 ms` contra disparo duplo com `RegisterHotKey`.
+- **Novos atalhos imunes a `AltGr` (`US-International`) e RDP**: **`Ctrl + Shift + Q`** e **`Ctrl + F9`** para abrir/fechar o Overlay, **`Ctrl + Shift + P`** e **`Ctrl + F10`** para pausa rápida (mantendo `LeftCtrl + LeftAlt + Q/P` ignorando `AltGr`).
+- **`Keyboard & Cursor Guard`**: libera automaticamente o cursor preso (`ClipCursor(IntPtr.Zero)`) ao abrir o Overlay/pausar jogos, restaura o layout `US-International` com acentos (`0xF0010416`) e remove (`UnloadKeyboardLayout`) o layout intruso `0x04090409` sem *dead keys* injetado por motores como *id Tech 5*. Inclui botão **`Restaurar acentos`**, checkbox **`Proteger acentos/teclado`** e opção no menu da bandeja.
+- **Scripts auxiliares de teclado**: `scripts/disable-alt-shift-layout-hotkey.ps1` e `scripts/restore-alt-shift-layout-hotkey.ps1` (evitam troca acidental de idioma ao apertar `Alt + Shift` em FPS, mantendo `Win + Espaço`).
+
 ## [0.3.0] - 2026-12-28
 
 ### Adicionado
