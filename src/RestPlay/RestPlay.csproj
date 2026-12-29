@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>RestPlay</AssemblyName>
+    <RootNamespace>RestPlay</RootNamespace>
+    <Product>RestPlay</Product>
+    <Version>0.7.0</Version>
+    <Authors>Cristian Huff</Authors>
+    <Company>Cristian Huff</Company>
+    <Copyright>Copyright © 2026 Cristian Huff (GPLv3)</Copyright>
+    <RepositoryUrl>https://github.com/CristianHuff/RestPlay</RepositoryUrl>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Description>Console-style rest mode for Windows PC games: freeze up to 3 offline games, free CPU/GPU/RAM for multitasking, and resume instantly.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="RestPlay.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -4,6 +4,23 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.7.0] - 2026-12-29
+
+### Adicionado
+
+- **Rebrand oficial para `RestPlay`** (inspirado no modo descanso do PS5 e do Nintendo Switch): solution (`RestPlay.sln`), projetos (`src/RestPlay`, `tests/RestPlay.Tests`), namespaces, executável (`RestPlay.exe`), títulos, tray icon, scripts e workflow de release renomeados.
+- **Suporte multilíngue ao vivo (`pt-BR` / `en-US` / `Auto`)**: novo serviço `Loc.cs` sem dependências externas (compatível com `PublishSingleFile`) e seletor de idioma em **`⚙ Opções` / `⚙ Settings`** que traduz a interface e o menu da bandeja instantaneamente.
+- **Preparação para Microsoft Store (MSIX)**: detecção automática de contêiner MSIX em `AppPaths.IsRunningInMsixContainer()` (usando `%LOCALAPPDATA%\RestPlay` e desativando o self-updater em `UpdateService.IsSelfUpdateSupported` quando distribuído pela Store).
+- **Balão flutuante escuro (`HelpPopoverCanvas`)** nas opções e ações do sistema (hover no PC / toque no `ⓘ` no Switch) substituindo o bloco fixo do topo.
+- **Modal escuro de confirmação e Swap (`SlotConfirmModal`)** e salvamento direcionado no slot vazio clicado (`preferredSlotNumber`).
+- **README bilíngue** (Português BR + English).
+
+### Corrigido
+
+- **Correção definitiva de hang/crash (`AppHangXProcB1`) ao pressionar `Ctrl + Shift + P`**: substituídas chamadas Win32 síncronas por `ShowWindowAsync`, `SWP_ASYNCWINDOWPOS`, `SendMessageTimeoutW`, captura de miniatura com timeout de `650 ms`, proteção contra `AttachThreadInput` em processos congelados e trava anti-reentrância `_operationGate`.
+- **Fallback inteligente de jogo ativo (`GetPausableActiveGame`)**: encontra jogos visíveis atrás do menu via `EnumWindows` e nunca tenta pausar o próprio app ou um slot já congelado.
+- **Textos duplicados corrigidos** no perfil `Teclado` / `Keyboard`.
+
 ## [0.6.0] - 2026-12-29
 
 ### Adicionado

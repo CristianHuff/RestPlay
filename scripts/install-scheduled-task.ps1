@@ -1,17 +1,22 @@
-﻿# Registra o PcQuickResume para iniciar no logon com privilégio de Administrador (sem popup de UAC).
+﻿# Registra o RestPlay para iniciar no logon com privilégio de Administrador (sem popup de UAC).
 # Isso permite pausar/esvaziar RAM de jogos protegidos do Xbox Game Pass e rodar tscon.exe direto.
 
 param(
-    [string]$ExePath = (Join-Path $PSScriptRoot '..\src\PcQuickResume\bin\x64\Release\net9.0-windows\PcQuickResume.exe')
+    [string]$ExePath = (Join-Path $PSScriptRoot '..\src\RestPlay\bin\x64\Release\net9.0-windows\RestPlay.exe')
 )
 
 $resolved = (Resolve-Path $ExePath -ErrorAction SilentlyContinue)
 if (-not $resolved) {
-    $fallback = Join-Path $PSScriptRoot '..\src\PcQuickResume\bin\Release\net9.0-windows\PcQuickResume.exe'
+    $fallback = Join-Path $PSScriptRoot '..\src\RestPlay\bin\Release\net9.0-windows\RestPlay.exe'
     $resolved = Resolve-Path $fallback -ErrorAction Stop
 }
 
-$taskName = 'PcQuickResume'
+# Remove tarefa antiga PcQuickResume se existir
+if (Get-ScheduledTask -TaskName 'PcQuickResume' -ErrorAction SilentlyContinue) {
+    Unregister-ScheduledTask -TaskName 'PcQuickResume' -Confirm:$false
+}
+
+$taskName = 'RestPlay'
 $action = New-ScheduledTaskAction -Execute $resolved.Path -WorkingDirectory (Split-Path $resolved.Path -Parent)
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest

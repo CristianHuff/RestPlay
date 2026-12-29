@@ -1,43 +1,63 @@
-# PC Quick Resume
+# RestPlay
 
-Utilitário leve, gratuito e de código aberto (**GNU GPLv3**) para Windows (C# / .NET 9, zero dependências NuGet externas), inspirado no *Quick Resume* dos consoles Xbox Series e no *Nyrna*. Criado para pausar jogos longos offline sem save livre, alternar entre até 3 jogos e liberar recursos da máquina (CPU, GPU e RAM) para quem precisa realizar outras tarefas ao mesmo tempo — com suporte completo a **Sunshine + Moonlight** (Nintendo Switch, celular, notebook ou TV 4K) e **RDP**.
+**[🇧🇷 Português (BR)](#-português-br) • [🇺🇸 English](#-english)**
 
-## Recursos principais
+---
 
-- **Até 3 slots de Quick Resume** com miniatura capturada antes de pausar e troca inteligente (retomar um slot com outro jogo aberto pausa o jogo atual automaticamente).
-- **Sequência segura de pausa**: remove `Topmost` → libera o cursor (`ClipCursor`) → minimiza com o processo vivo → oculta da barra de tarefas → congela threads (`NtSuspendProcess`) → despeja a RAM do jogo para o SSD (`EmptyWorkingSet`).
-- **Armazenamento portátil (`.\data\`)**: configurações, histórico de sessões, capas em cache, atalhos, slots ativos e atualizações ficam dentro da pasta `data\` junto do app (com fallback automático para `%LOCALAPPDATA%\PcQuickResume` apenas se o diretório for somente-leitura).
-- **Biblioteca multi-lojas + emuladores + pastas customizadas**:
-  - Auto-descoberta de jogos instalados em **Steam**, **Epic Games**, **GOG**, **Xbox / PC Game Pass**, **Ubisoft Connect**, **EA App**, **Battle.net**, **Amazon Games**, atalhos em `.\data\Shortcuts` e pastas configuráveis pelo usuário (com botão **Detectar nos discos**).
-  - Reconhecimento automático de emuladores populares (**RetroArch**, **PCSX2**, **RPCS3**, **Dolphin**, **DuckStation**, **PPSSPP**, **Cemu**, **Ryujinx**, **Azahar/Citra**, **melonDS**, **mGBA**, **xemu**, **Xenia**, **shadPS4**, **Vita3K**, **Flycast**, **MAME**, **DOSBox**, **ScummVM**).
-  - **Abas dinâmicas com contadores**: lojas sem jogos instalados ficam ocultas automaticamente.
-- **Capas automáticas da Web + cache offline**: busca capas em segundo plano na Steam pública e catálogo GOG (com suporte opcional a API Key do **SteamGridDB**), além de permitir trocar a capa manualmente por arquivo local.
-- **Modal de detalhes do jogo**: clicar/confirmar num card abre uma janela com capa grande, tempo total, histórico filtrado do jogo (editar/excluir/+ sessão manual), botão **`▶ Jogar agora`** (ou **`▶ Retomar do Slot X`** se já pausado), *Fixar/Desafixar*, *Ocultar*, *Abrir pasta* e exceção individual *"Manter Steam aberta ao pausar este jogo"*.
+## 🇧🇷 Português (BR)
+
+Utilitário leve, gratuito e de código aberto (**GNU GPLv3**) para Windows (C# / .NET 9, zero dependências NuGet externas), inspirado no **modo descanso do PS5 e do Nintendo Switch**. Criado para pausar jogos longos offline sem save livre, alternar entre até 3 jogos e liberar recursos da máquina (CPU, GPU e RAM) para quem precisa realizar outras tarefas ao mesmo tempo — com suporte completo a **Sunshine + Moonlight** (Nintendo Switch, celular, notebook ou TV 4K) e **RDP**.
+
+### Recursos principais
+
+- **Até 3 slots de descanso** com miniatura capturada antes de pausar, salvamento no slot vazio clicado e modal escuro de confirmação para retomada ou **Swap** entre jogos.
+- **Sequência segura e assíncrona de pausa**: remove `Topmost`, libera o cursor (`ClipCursor`), minimiza (`ShowWindowAsync`) e oculta da barra de tarefas, congela threads (`NtSuspendProcess`) e despeja a RAM do jogo para o SSD (`EmptyWorkingSet`) sem travar a interface.
+- **Multilíngue ao vivo (`pt-BR` / `en-US`)**: escolha `Auto`, `Português (BR)` ou `English` em **`⚙ Opções`** sem precisar reiniciar o app.
+- **Armazenamento portátil (`.\data\`)**: configurações, histórico de sessões, capas em cache, atalhos, slots ativos e atualizações ficam em `.\data\` (com fallback automático para `%LOCALAPPDATA%\RestPlay` quando empacotado em **Microsoft Store / MSIX** ou em pasta somente-leitura).
+- **Biblioteca multi-lojas + emuladores + pastas customizadas**: Steam, Epic Games, GOG, Xbox / PC Game Pass, Ubisoft Connect, EA App, Battle.net, Amazon Games, atalhos locais e 19 emuladores populares — com abas dinâmicas e contadores.
+- **Capas automáticas da Web + cache offline**: busca em segundo plano na Steam pública e catálogo GOG (com suporte opcional a `SteamGridDB API Key`) e troca manual de capa local.
+- **Modal de detalhes do jogo**: capa grande, tempo total, histórico filtrado (editar/excluir/+ sessão manual), botão **`▶ Jogar agora`** / **`▶ Retomar do Slot X`**, *Fixar*, *Ocultar* e exceção individual *"Manter Steam aberta ao pausar"*.
 - **Controle universal (`XInput` + `WinMM / DirectInput`), toque e teclado**:
-  - Controle global: segure **`L + R + ⬇`** (abrir/fechar Menu Dash), **`L + R + ⬆`** (**Fast Pause** direto de dentro do jogo) ou **`L + R + ➡`** (**Fast Resume** do último slot pausado). Também aceita `Select + R3`, `L + R + Select` e botão **`Home / PS`**.
-  - Perfis adaptativos (`Auto` detecta Switch em `720p`, PlayStation/DS4, Xbox ou Teclado) e rolagem por toque/arrasto para o *Touch Mode* do Moonlight.
-  - Teclado blindado via `GetAsyncKeyState` (imune a `AltGr` e sequestro de jogos como *id Tech 5*): **`Ctrl + Shift + Q` / `Ctrl + F9`** (Overlay), **`Ctrl + Shift + P` / `Ctrl + F10`** (Pausa rápida) e **`Ctrl + Alt + Shift + R`** (Retomar todos em emergência).
-- **Opções com ajuda contextual e auto-update**:
-  - Ícone **`ⓘ`** e painel descritivo dentro de **`⚙ Opções`** explicando cada opção (inclusive *"Fechar Steam ao pausar"*).
-  - Modal **`ⓘ Sobre`** com créditos, links, pasta de dados e atualização automática via **GitHub Releases** (preservando `.\data\` e bloqueando restart se houver jogos pausados nos slots).
-- **Blindagem de sessão RDP (`Session Guard`)**: pausa automática ao conectar via RDP, atalho **`tscon`** (*Sair do RDP -> Moonlight*) e botão **Hibernar (0W)** compatível com *Wake-on-LAN*.
+  - Controle: **`L + R + ⬇`** (Menu), **`L + R + ⬆`** (Fast Pause) e **`L + R + ➡`** (Fast Resume).
+  - Teclado: **`Ctrl + Shift + Q` / `Ctrl + F9`** (Menu), **`Ctrl + Shift + P` / `Ctrl + F10`** (Pausa rápida) e **`Ctrl + Alt + Shift + R`** (Emergência: retomar todos).
+- **Ajuda contextual moderna**: balão flutuante escuro (`Popover`) em cada opção e botão de **`⚙ Opções`**.
+- **Distribuição atual**: GitHub Releases com auto-updater integrado (com suporte arquitetural já pronto para futura publicação na **Microsoft Store** via MSIX).
 
-## Scripts auxiliares (`scripts/`)
-
-1. **`scripts/install-scheduled-task.ps1`** (rodar como Admin): registra inicialização automática elevada no logon (sem pop-up de UAC no Moonlight).
-2. **`scripts/enable-rdp-gpu-protection.ps1`** (rodar como Admin): ativa GPU física e driver WDDM no RDP + `TdrDelay = 10`.
-3. **`scripts/sair-do-rdp-modo-moonlight.bat`** (rodar como Admin): encerra o RDP devolvendo a sessão imediatamente para o modo Moonlight.
-4. **`scripts/disable-alt-shift-layout-hotkey.ps1`**: desativa o atalho `Alt + Shift` / `Ctrl + Shift` de troca acidental de idioma em jogos FPS (mantendo `Win + Espaço`). Use `scripts/restore-alt-shift-layout-hotkey.ps1` para desfazer.
-
-## Compilação e testes
+### Compilação e testes
 
 ```powershell
-dotnet build PcQuickResume.sln -c Release
-dotnet run --project tests\PcQuickResume.Tests\PcQuickResume.Tests.csproj -c Release --no-build
+dotnet build RestPlay.sln -c Release
+.\tests\RestPlay.Tests\bin\x64\Release\net9.0-windows\RestPlay.Tests.exe
 ```
 
-## Créditos e licença
+---
 
-Idealizado e desenvolvido por **Cristian Huff** ([GitHub](https://github.com/CristianHuff)).
+## 🇺🇸 English
 
-Distribuído sob a licença **GNU General Public License v3.0 (GPLv3)** — consulte o arquivo [LICENSE](LICENSE) para detalhes.
+Lightweight, free, open-source (**GNU GPLv3**) Windows utility (C# / .NET 9, zero external NuGet dependencies) inspired by **PS5 and Nintendo Switch rest mode**. Built to freeze long offline games without free saves, switch between up to 3 suspended games, and free up CPU, GPU and RAM for multitasking — with full **Sunshine + Moonlight** and **RDP** support.
+
+### Key features
+
+- **Up to 3 rest slots** with pre-pause thumbnail capture, click any empty slot to save directly into it, and a dark confirmation / **Swap** modal before resuming.
+- **Safe, non-blocking pause pipeline**: removes `Topmost`, unlocks cursor (`ClipCursor`), minimizes asynchronously (`ShowWindowAsync`), hides from taskbar, suspends threads (`NtSuspendProcess`), and trims working set RAM to SSD (`EmptyWorkingSet`).
+- **Live multilingual UI (`en-US` / `pt-BR`)**: switch between `Auto`, `Português (BR)` and `English` inside **`⚙ Settings`** without restarting.
+- **Portable storage (`.\data\`)**: settings, playtime history, cached covers, shortcuts, active slots, and updates stay inside `.\data\` (automatically falling back to `%LOCALAPPDATA%\RestPlay` when packaged for the **Microsoft Store / MSIX** or inside a read-only directory).
+- **Multi-store library + emulators + custom folders**: Steam, Epic Games, GOG, Xbox / PC Game Pass, Ubisoft Connect, EA App, Battle.net, Amazon Games, local shortcuts, and 19 popular emulators with dynamic tabs and counts.
+- **Automatic Web cover art + offline cache**: background lookup via public Steam Store API and GOG catalog (optional `SteamGridDB API Key`), plus manual local cover picker.
+- **Game Details modal**: large cover art, total playtime, per-game editable session history, **`▶ Play now`** / **`▶ Resume from Slot X`**, *Pin*, *Hide*, and per-game *"Keep Steam open when paused"* override.
+- **Universal controller (`XInput` + `WinMM / DirectInput`), touch & keyboard**:
+  - Controller: **`L + R + ⬇`** (Menu), **`L + R + ⬆`** (Fast Pause), and **`L + R + ➡`** (Fast Resume).
+  - Keyboard: **`Ctrl + Shift + Q` / `Ctrl + F9`** (Menu), **`Ctrl + Shift + P` / `Ctrl + F10`** (Quick Pause), and **`Ctrl + Alt + Shift + R`** (Emergency Resume All).
+- **Roadmap**: currently distributed via GitHub Releases with built-in auto-updater; MSIX container detection is already in place for a future **Microsoft Store** release.
+
+### Build & tests
+
+```powershell
+dotnet build RestPlay.sln -c Release
+.\tests\RestPlay.Tests\bin\x64\Release\net9.0-windows\RestPlay.Tests.exe
+```
+
+## Credits & license / Créditos e licença
+
+Created and maintained by **Cristian Huff** ([GitHub](https://github.com/CristianHuff)).  
+Licensed under the **GNU General Public License v3.0 (GPLv3)** — see [LICENSE](LICENSE).
