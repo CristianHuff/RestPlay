@@ -20,6 +20,8 @@ namespace PcQuickResume.Models
         public string LudotecaPath { get; set; } = @"E:\Games e Consoles\ludoteca";
         public bool HideSteamUtilities { get; set; } = true;
         public bool SwapConfirmCancelButtons { get; set; } = false;
+        public bool CloseSteamWhenPaused { get; set; } = false;
+        public string LibrarySortMode { get; set; } = "Recent";
         public List<string> CustomGameFolders { get; set; } = GetDefaultCustomGameFolders();
         public List<InstalledGame> PinnedGames { get; set; } = new List<InstalledGame>();
         public List<string> IgnoredProcessNames { get; set; } = new List<string>
@@ -109,6 +111,8 @@ namespace PcQuickResume.Models
                             loaded.IgnoredProcessNames.Add("Antigravity");
                         if (string.IsNullOrWhiteSpace(loaded.LudotecaPath))
                             loaded.LudotecaPath = @"E:\Games e Consoles\ludoteca";
+                        if (string.IsNullOrWhiteSpace(loaded.LibrarySortMode))
+                            loaded.LibrarySortMode = "Recent";
                         return loaded;
                     }
                 }

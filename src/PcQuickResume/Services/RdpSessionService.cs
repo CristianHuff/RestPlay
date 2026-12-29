@@ -20,6 +20,8 @@ namespace PcQuickResume.Services
         public event Action? EmergencyResumeAllHotkeyPressed;
         public event Action? RdpConnected;
         public event Action? ConsoleConnected;
+        public event Action? SessionLocked;
+        public event Action? SessionUnlocked;
 
         public void Attach(IntPtr hwnd)
         {
@@ -127,6 +129,23 @@ namespace PcQuickResume.Services
             }
         }
 
+        public static bool IsCurrentSessionConsole()
+        {
+            try
+            {
+                uint pid = unchecked((uint)Environment.ProcessId);
+                if (!NativeMethods.ProcessIdToSessionId(pid, out uint sessionId))
+                    return true;
+
+                uint consoleId = NativeMethods.WTSGetActiveConsoleSessionId();
+                return sessionId == consoleId;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
         public static string GetCurrentSessionLabel()
         {
             try
@@ -177,6 +196,14 @@ namespace PcQuickResume.Services
                 else if (eventType == NativeMethods.WTS_CONSOLE_CONNECT)
                 {
                     ConsoleConnected?.Invoke();
+                }
+                else if (eventType == NativeMethods.WTS_SESSION_LOCK)
+                {
+                    SessionLocked?.Invoke();
+                }
+                else if (eventType == NativeMethods.WTS_SESSION_UNLOCK)
+                {
+                    SessionUnlocked?.Invoke();
                 }
             }
 

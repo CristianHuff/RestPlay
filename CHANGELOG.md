@@ -4,6 +4,15 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.3.0] - 2026-12-28
+
+### Adicionado
+
+- **Contador de Tempo Real Jogado (`PlaytimeTrackerService`)**: registra apenas os segundos efetivamente em execução (pausa automaticamente ao colocar no Quick Resume, ao bloquear o Windows ou ao entrar via RDP), persistido em `%LOCALAPPDATA%\PcQuickResume\playtime.json` com auto-save a cada 30 s.
+- **Exibição de tempo na interface e ordenação**: badge `⏱ <tempo>` nos cards da biblioteca, tempo jogado nos cards dos 3 slots, contador ao vivo da sessão no cabeçalho e botão **`Ordenar`** (`Recentes` / `Mais jogados` / `A-Z`).
+- **Histórico de Sessões editável (modal integrado ao Overlay e menu da bandeja)**: filtro por jogo, edição inline de minutos e observação, exclusão de sessões individuais (com confirmação rápida para sessões `> 15 min`), botão **`Limpar testes (< 5 min)`** e **`+ Sessão manual`**, recalculando automaticamente os totais.
+- **Toggle opcional `"Fechar Steam ao pausar (parar horas)"` (`SteamClientController`)**: encerra `steam.exe` e `steamwebhelper.exe` (sem matar a árvore de processos filhos, preservando o jogo congelado!) quando não há outro jogo Steam ativo (ignorando utilitários como `Wallpaper Engine` e `SteamVR`), e reabre `steam.exe -silent` automaticamente ao retomar um slot da Steam.
+
 ## [0.2.0] - 2026-12-28
 
 ### Adicionado

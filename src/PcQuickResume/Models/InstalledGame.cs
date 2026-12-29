@@ -21,6 +21,15 @@ namespace PcQuickResume.Models
         public bool IsPinned { get; set; }
 
         [JsonIgnore]
+        public long TotalPlayedSeconds { get; set; }
+
+        [JsonIgnore]
+        public DateTime? LastPlayedUtc { get; set; }
+
+        [JsonIgnore]
+        public string PlaytimeBadge => TotalPlayedSeconds > 0 ? PlaySessionRecord.FormatDuration(TotalPlayedSeconds) : string.Empty;
+
+        [JsonIgnore]
         public string StoreBadge => Store.ToUpperInvariant();
     }
 }

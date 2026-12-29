@@ -93,6 +93,7 @@
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" DockPanel.Dock="Right">
                 <Button x:Name="PauseActiveButton" Content="[X] Pausar jogo atual" Style="{StaticResource PrimaryButtonStyle}" Click="OnPauseActiveClick" />
                 <Button x:Name="PinActiveButton" Content="Fixar na biblioteca" Style="{StaticResource ActionButtonStyle}" Click="OnPinActiveClick" />
+                <Button Content="Histórico de sessões" Style="{StaticResource ActionButtonStyle}" Click="OnOpenHistoryClick" />
                 <Button Content="Sair do RDP -> Moonlight" Style="{StaticResource ActionButtonStyle}" Click="OnDisconnectRdpClick" />
                 <Button Content="Hibernar PC (0W)" Style="{StaticResource ActionButtonStyle}" Click="OnHibernateClick" />
                 <Button Content="Retomar todos" Style="{StaticResource ActionButtonStyle}" Click="OnResumeAllClick" />
@@ -135,8 +136,11 @@
                               Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
                     <CheckBox x:Name="SwapButtonsCheck" Content="Inverter A/B (layout Nintendo Switch)" Style="{StaticResource ToggleCheckStyle}"
                               Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
+                    <CheckBox x:Name="CloseSteamCheck" Content="Fechar Steam ao pausar (parar horas)" Style="{StaticResource ToggleCheckStyle}"
+                              Checked="OnOptionsChanged" Unchecked="OnOptionsChanged" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
+                    <Button x:Name="SortModeButton" Content="Ordenar: Recentes" Style="{StaticResource ActionButtonStyle}" Padding="10,4" FontSize="12" Click="OnCycleSortModeClick" />
                     <Button Content="+ Pasta de jogos" Style="{StaticResource ActionButtonStyle}" Padding="10,4" FontSize="12" Click="OnAddFolderClick" />
                 </StackPanel>
             </DockPanel>
@@ -154,5 +158,73 @@
                            FontSize="12" Foreground="#64748B" HorizontalAlignment="Right" DockPanel.Dock="Right" />
             </DockPanel>
         </Border>
+
+        <!-- Modal: Histórico de Sessões -->
+        <Grid x:Name="SessionHistoryModal" Grid.RowSpan="5" Visibility="Collapsed"
+              Background="#D9090D13" Margin="-36,-24,-36,-20">
+            <Border Width="980" MaxHeight="680" CornerRadius="14"
+                    Background="#111827" BorderBrush="#38BDF8" BorderThickness="2"
+                    Padding="24,20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Topo do modal -->
+                    <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                        <StackPanel DockPanel.Dock="Left">
+                            <TextBlock Text="HISTÓRICO DE SESSÕES" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC" />
+                            <TextBlock x:Name="HistorySummaryText" Text="0 sessões • Total: 0 min" FontSize="13" Foreground="#94A3B8" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button Content="+ Sessão manual" Style="{StaticResource ActionButtonStyle}" Click="OnToggleManualSessionClick" />
+                            <Button Content="Limpar testes (&lt; 5 min)" Style="{StaticResource ActionButtonStyle}" Click="OnDeleteShortSessionsClick" />
+                            <Button Content="[B / Esc] Voltar" Style="{StaticResource PrimaryButtonStyle}" Click="OnCloseHistoryClick" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Filtro por jogo -->
+                    <DockPanel Grid.Row="1" Margin="0,0,0,10">
+                        <TextBlock Text="Filtrar jogo:" Foreground="#CBD5E1" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <ComboBox x:Name="HistoryGameFilterCombo" Width="340" Padding="6,4" FontSize="13"
+                                  SelectionChanged="OnHistoryFilterChanged" />
+                    </DockPanel>
+
+                    <!-- Painel expansível de sessão manual -->
+                    <Border x:Name="ManualSessionPanel" Grid.Row="2" Visibility="Collapsed"
+                            Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="8"
+                            Padding="12" Margin="0,0,0,10">
+                        <WrapPanel VerticalAlignment="Center">
+                            <TextBlock Text="Jogo:" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <ComboBox x:Name="ManualGameCombo" Width="260" Margin="0,0,12,0" Padding="4,3" />
+                            <TextBlock Text="Minutos:" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox x:Name="ManualMinutesBox" Width="70" Text="30" Padding="5,3" Margin="0,0,12,0"
+                                     Background="#0F172A" Foreground="White" BorderBrush="#475569" />
+                            <TextBlock Text="Nota:" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox x:Name="ManualNoteBox" Width="200" Padding="5,3" Margin="0,0,12,0"
+                                     Background="#0F172A" Foreground="White" BorderBrush="#475569" />
+                            <Button Content="Salvar sessão" Style="{StaticResource PrimaryButtonStyle}" Padding="10,4" FontSize="12" Click="OnSaveManualSessionClick" />
+                        </WrapPanel>
+                    </Border>
+
+                    <!-- Lista de sessões -->
+                    <ScrollViewer x:Name="HistoryScrollViewer" Grid.Row="3" VerticalScrollBarVisibility="Auto" MaxHeight="420">
+                        <StackPanel x:Name="HistoryListPanel" />
+                    </ScrollViewer>
+
+                    <!-- Rodapé do modal -->
+                    <DockPanel Grid.Row="4" Margin="0,12,0,0">
+                        <TextBlock x:Name="HistoryStatusText" Text="Edite minutos/nota ou exclua sessões de teste para manter o tempo total fiel."
+                                   FontSize="12" Foreground="#94A3B8" DockPanel.Dock="Left" />
+                        <TextBlock Text="Controle: ↑/↓ Selecionar   [Y] Excluir   [B] Voltar"
+                                   FontSize="12" Foreground="#64748B" HorizontalAlignment="Right" DockPanel.Dock="Right" />
+                    </DockPanel>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

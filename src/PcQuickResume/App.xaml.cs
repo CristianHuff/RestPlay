@@ -27,14 +27,17 @@ namespace PcQuickResume
         private AppSettings _settings = new AppSettings();
         private QuickResumeManager _manager = null!;
         private StoreGameScanner _scanner = new StoreGameScanner();
+        private PlaytimeTrackerService _playtime = null!;
         private GamepadInputService _gamepad = null!;
         private RdpSessionService _rdpSession = new RdpSessionService();
         private OverlayWindow _overlay = null!;
         private DispatcherTimer _foregroundTimer = null!;
+        private DispatcherTimer _playtimeTimer = null!;
         private NotifyIcon? _trayIcon;
         private Icon? _generatedIcon;
         private List<InstalledGame> _installedGames = new List<InstalledGame>();
         private bool _hasDebugPrivilege;
+        private bool _isSessionLocked;
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -73,10 +76,13 @@ namespace PcQuickResume
             _hasDebugPrivilege = NativeMethods.EnableDebugPrivilege();
             _settings = AppSettings.Load();
             _manager = new QuickResumeManager(_settings);
+            _playtime = new PlaytimeTrackerService();
             _installedGames = _scanner.ScanAll(_settings);
             _manager.UpdateKnownGames(_installedGames);
+            _playtime.UpdateKnownGames(_installedGames);
+            _playtime.ApplyStatsToGames(_installedGames);
 
-            _overlay = new OverlayWindow(_settings, _manager, _scanner, _installedGames, _hasDebugPrivilege);
+            _overlay = new OverlayWindow(_settings, _manager, _scanner, _playtime, _installedGames, _hasDebugPrivilege);
             IntPtr hwnd = new WindowInteropHelper(_overlay).EnsureHandle();
             _manager.SetOverlayWindowHandle(hwnd);
             _manager.SetShutdownBlockWindowHandle(hwnd);
@@ -87,6 +93,8 @@ namespace PcQuickResume
             _rdpSession.EmergencyResumeAllHotkeyPressed += EmergencyResumeAll;
             _rdpSession.RdpConnected += OnRdpConnected;
             _rdpSession.ConsoleConnected += () => Dispatcher.BeginInvoke(() => _overlay.RefreshSessionStatus());
+            _rdpSession.SessionLocked += () => _isSessionLocked = true;
+            _rdpSession.SessionUnlocked += () => _isSessionLocked = false;
 
             _gamepad = new GamepadInputService(_settings.GamepadCombo, _settings.ComboHoldMs)
             {
@@ -111,7 +119,12 @@ namespace PcQuickResume
             {
                 _installedGames = games;
                 _manager.UpdateKnownGames(games);
+                _playtime.UpdateKnownGames(games);
+                _playtime.ApplyStatsToGames(games);
             };
+            _overlay.BeforeHibernate += () => _playtime.FlushAndStop();
+            _overlay.GamePausedHook += OnGamePaused;
+            _overlay.BeforeGameResumedHook += OnBeforeGameResumedAsync;
 
             _foregroundTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
@@ -123,6 +136,19 @@ namespace PcQuickResume
                     _manager.TrackForegroundWindow();
             };
             _foregroundTimer.Start();
+
+            _playtimeTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(1)
+            };
+            _playtimeTimer.Tick += (_, __) =>
+            {
+                bool isConsole = RdpSessionService.IsCurrentSessionConsole();
+                _playtime.TickOneSecond(_manager.LastActiveGameWindow, _manager.Slots, _isSessionLocked, isConsole);
+                if (_overlay.IsVisible)
+                    _overlay.UpdateLiveActiveGameHeader();
+            };
+            _playtimeTimer.Start();
 
             SetupTrayIcon();
 
@@ -146,6 +172,11 @@ namespace PcQuickResume
             var menu = new ContextMenuStrip();
 
             menu.Items.Add("Abrir Overlay Quick Resume (Ctrl+Alt+Q)", null, (_, __) => ShowOverlay());
+            menu.Items.Add("Histórico de Sessões de Jogo", null, (_, __) =>
+            {
+                ShowOverlay();
+                _overlay.OpenHistoryModal();
+            });
             menu.Items.Add("Pausar Jogo Atual (Ctrl+Alt+P)", null, async (_, __) => await QuickPauseActiveGameAsync());
             menu.Items.Add("Retomar Todos os Jogos (Ctrl+Alt+Shift+R)", null, (_, __) => EmergencyResumeAll());
             if (!_hasDebugPrivilege)
@@ -162,6 +193,7 @@ namespace PcQuickResume
             });
             menu.Items.Add("Hibernar PC (0W / Wake-on-LAN)", null, (_, __) =>
             {
+                _playtime.FlushAndStop();
                 if (!RdpSessionService.HibernatePc(out string msg))
                 {
                     _trayIcon?.ShowBalloonTip(3000, "PC Quick Resume", msg, ToolTipIcon.Warning);
@@ -234,14 +266,40 @@ namespace PcQuickResume
             }
 
             var result = await _manager.PauseWindowAsync(info.WindowHandle);
+            string extraMsg = string.Empty;
+            if (result.Success && result.Slot != null)
+            {
+                extraMsg = OnGamePaused(result.Slot);
+            }
+            string fullMsg = string.IsNullOrWhiteSpace(extraMsg) ? result.Message : $"{result.Message} {extraMsg}";
             _trayIcon?.ShowBalloonTip(
                 3000,
                 "PC Quick Resume",
-                result.Message,
+                fullMsg,
                 result.Success ? ToolTipIcon.Info : ToolTipIcon.Warning);
 
             if (_overlay.IsVisible)
-                _overlay.RefreshAll(result.Message);
+                _overlay.RefreshAll(fullMsg);
+        }
+
+        private string OnGamePaused(SuspendedSlot slot)
+        {
+            _playtime.FinalizeSessionForProcess(slot.ProcessId);
+            if (_settings.CloseSteamWhenPaused && string.Equals(slot.StoreName, "Steam", StringComparison.OrdinalIgnoreCase))
+            {
+                SteamClientController.CloseSteamForPausedSlot(_manager.Slots, _installedGames, out string steamMsg);
+                return steamMsg;
+            }
+            return string.Empty;
+        }
+
+        private async System.Threading.Tasks.Task OnBeforeGameResumedAsync(SuspendedSlot slot)
+        {
+            if (string.Equals(slot.StoreName, "Steam", StringComparison.OrdinalIgnoreCase) &&
+                (_settings.CloseSteamWhenPaused || SteamClientController.WasClosedByQuickResume))
+            {
+                await SteamClientController.EnsureSteamRunningAsync();
+            }
         }
 
         private void EmergencyResumeAll()
@@ -265,12 +323,15 @@ namespace PcQuickResume
                 return;
 
             var result = await _manager.PauseWindowAsync(info.WindowHandle);
-            if (result.Success)
+            if (result.Success && result.Slot != null)
             {
+                string extra = OnGamePaused(result.Slot);
                 _trayIcon?.ShowBalloonTip(
                     3500,
                     "Proteção RDP ativada",
-                    $"Conexão RDP detectada: {result.Message}",
+                    string.IsNullOrWhiteSpace(extra)
+                        ? $"Conexão RDP detectada: {result.Message}"
+                        : $"Conexão RDP detectada: {result.Message} {extra}",
                     ToolTipIcon.Info);
             }
         }
@@ -323,6 +384,8 @@ namespace PcQuickResume
 
         protected override void OnExit(ExitEventArgs e)
         {
+            _playtimeTimer?.Stop();
+            _playtime?.FlushAndStop();
             _foregroundTimer?.Stop();
             _gamepad?.Dispose();
             _rdpSession?.Dispose();

@@ -30,6 +30,8 @@ namespace PcQuickResume.Tests
             RunTest("ParseXboxGameConfigXml & ParseGamingRootFile", TestXboxParser);
             RunTest("GamepadInputService.MapWinMmButtons (DS4 / Switch)", TestWinMmMapping);
             RunTest("StoreGameScanner.ScanAll + Ludoteca artwork", TestScannerSmoke);
+            RunTest("PlaytimeTrackerService lifecycle, edit & delete", TestPlaytimeTracker);
+            RunTest("SteamClientController utility exclusion", TestSteamUtilityExclusion);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -206,6 +208,107 @@ namespace PcQuickResume.Tests
 
             Assert(games.Any(g => g.Store != "Steam"), "Esperava detectar pelo menos 1 jogo fora da Steam (Xbox/Battle.net/Local).");
             Assert(withLudoteca + withStore > 0, "Esperava sincronizar capas da Ludoteca ou do cache local da loja.");
+        }
+
+        private static void TestPlaytimeTracker()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "PcQuickResumePlaytimeTest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var tracker = new PlaytimeTrackerService(tempDir);
+                var testGame = new InstalledGame
+                {
+                    Id = "steam:1086940",
+                    ProductId = "1086940",
+                    Name = "Baldur's Gate 3",
+                    Store = "Steam",
+                    InstallLocation = @"D:\SteamLibrary\steamapps\common\Baldurs Gate 3",
+                    ExecutablePath = @"D:\SteamLibrary\steamapps\common\Baldurs Gate 3\bin\bg3.exe"
+                };
+                tracker.UpdateKnownGames(new[] { testGame });
+
+                var fgInfo = new TrackedWindowInfo
+                {
+                    ProcessId = 4242,
+                    ProcessName = "bg3",
+                    WindowTitle = "Baldur's Gate 3",
+                    ExecutablePath = testGame.ExecutablePath,
+                    StoreName = "Steam"
+                };
+
+                var noSlots = Array.Empty<SuspendedSlot>();
+                // 3 ticks normais (Console desbloqueado)
+                tracker.TickOneSecond(fgInfo, noSlots, isSessionLocked: false, isConsoleSession: true, _ => true);
+                tracker.TickOneSecond(fgInfo, noSlots, isSessionLocked: false, isConsoleSession: true, _ => true);
+                tracker.TickOneSecond(fgInfo, noSlots, isSessionLocked: false, isConsoleSession: true, _ => true);
+                Assert(tracker.GetTotalSecondsForGame(testGame) == 3, "Esperava 3s após 3 ticks ativos");
+
+                // Bloqueado ou RDP NÃO deve contar
+                tracker.TickOneSecond(fgInfo, noSlots, isSessionLocked: true, isConsoleSession: true, _ => true);
+                tracker.TickOneSecond(fgInfo, noSlots, isSessionLocked: false, isConsoleSession: false, _ => true);
+                Assert(tracker.GetTotalSecondsForGame(testGame) == 3, "Não deve contar tempo com tela bloqueada ou RDP");
+
+                // Pausa no Quick Resume encerra sessão ativa imediatamente
+                var pausedSlots = new[] { new SuspendedSlot { ProcessId = 4242, SlotNumber = 1 } };
+                tracker.TickOneSecond(fgInfo, pausedSlots, isSessionLocked: false, isConsoleSession: true, _ => true);
+
+                // Recarrega do disco (playtime.json)
+                var reloaded = new PlaytimeTrackerService(tempDir);
+                Assert(reloaded.GetTotalSecondsForGame(testGame) == 3, "Persistência playtime.json deveria preservar 3s");
+
+                // Editar duração e nota da sessão
+                var sessions = reloaded.GetAllSessionsSnapshot();
+                Assert(sessions.Count == 1, $"Esperava 1 sessão, obteve {sessions.Count}");
+                Assert(reloaded.UpdateSession(sessions[0].Id, 1800, "Gameplay real"), "UpdateSession falhou");
+                Assert(reloaded.GetTotalSecondsForGame(testGame) == 1800, "Total deveria recalcular para 1800s");
+
+                // Adicionar sessão curta de teste (90s) e limpar testes (< 300s)
+                reloaded.AddManualSession(testGame, 90, "Teste de controle");
+                Assert(reloaded.GetTotalSecondsForGame(testGame) == 1890, "Total deveria somar 1890s");
+                int removed = reloaded.DeleteShortTestSessions(300);
+                Assert(removed == 1, $"Esperava remover 1 sessão curta, removeu {removed}");
+                Assert(reloaded.GetTotalSecondsForGame(testGame) == 1800, "Total deveria voltar para 1800s após limpar testes");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+
+        private static void TestSteamUtilityExclusion()
+        {
+            var games = new[]
+            {
+                new InstalledGame
+                {
+                    Name = "Wallpaper Engine",
+                    Store = "Steam",
+                    InstallLocation = @"D:\SteamLibrary\steamapps\common\wallpaper_engine",
+                    IsUtility = true
+                },
+                new InstalledGame
+                {
+                    Name = "SteamVR",
+                    Store = "Steam",
+                    InstallLocation = @"C:\Program Files (x86)\Steam\steamapps\common\SteamVR",
+                    IsUtility = true
+                },
+                new InstalledGame
+                {
+                    Name = "Valheim",
+                    Store = "Steam",
+                    InstallLocation = @"D:\SteamLibrary\steamapps\common\Valheim",
+                    IsUtility = false
+                }
+            };
+
+            Assert(SteamClientController.IsUtilityPath(@"D:\SteamLibrary\steamapps\common\wallpaper_engine\wallpaper64.exe", games),
+                "Wallpaper Engine deveria ser reconhecido como utilitário");
+            Assert(SteamClientController.IsUtilityPath(@"C:\Program Files (x86)\Steam\steamapps\common\SteamVR\bin\win64\vrserver.exe", games),
+                "SteamVR deveria ser reconhecido como utilitário");
+            Assert(!SteamClientController.IsUtilityPath(@"D:\SteamLibrary\steamapps\common\Valheim\valheim.exe", games),
+                "Valheim não deveria ser utilitário");
         }
 
         private static async Task TestSuspendResumeCycle()

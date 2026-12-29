@@ -18,6 +18,7 @@ namespace PcQuickResume.Models
         public long RamBeforeBytes { get; set; }
         public long RamAfterBytes { get; set; }
         public string StoreName { get; set; } = "PC";
+        public string GameKey { get; set; } = string.Empty;
 
         [JsonIgnore]
         public string DisplayTitle =>

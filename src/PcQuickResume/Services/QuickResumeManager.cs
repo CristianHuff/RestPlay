@@ -269,6 +269,7 @@ namespace PcQuickResume.Services
                 ramAfter = 0;
             }
 
+            string storeName = InferStoreName(exePath);
             var slot = new SuspendedSlot
             {
                 SlotNumber = FindNextSlotNumber(),
@@ -283,7 +284,8 @@ namespace PcQuickResume.Services
                 PausedAtUtc = DateTime.UtcNow,
                 RamBeforeBytes = ramBefore,
                 RamAfterBytes = ramAfter,
-                StoreName = InferStoreName(exePath)
+                StoreName = storeName,
+                GameKey = PlaytimeTrackerService.BuildGameKey(storeName, title, exePath)
             };
 
             _slots.Add(slot);
