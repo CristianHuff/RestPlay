@@ -15,6 +15,7 @@ O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 - **Abas dinâmicas com contadores e detecção de emuladores**: oculta lojas com `0` jogos, exibe contagens nas abas visíveis, adiciona categoria **`Emuladores`** (RetroArch, PCSX2, RPCS3, Dolphin, DuckStation, PPSSPP, Cemu, Ryujinx, Azahar/Citra, melonDS, mGBA, xemu, Xenia, shadPS4, Vita3K, Flycast, MAME, DOSBox e ScummVM), gerenciador visual de pastas em `⚙ Opções` e botão **`Detectar nos discos`**.
 - **Ajuda contextual acessível em `⚙ Opções`**: painel descritivo `💡 Sobre a opção selecionada` acionado por mouse hover e toque nos ícones **`ⓘ`** (incluindo explicação detalhada sobre *"Fechar Steam ao pausar"*), além de toggles para auto-pausa RDP, capas Web e verificação de atualizações.
 - **GitHub Releases e auto-updater (`UpdateService` + `.github/workflows/release.yml`)**: workflow para gerar pacotes portáteis `standalone` e `light` (`.zip`) em tags `v*`, e verificador/atualizador integrado que preserva `.\data\` e impede reinício enquanto houver jogos pausados nos slots.
+- **Barras de rolagem slim dark console e ajuste dinâmico dos modais**: substituídas as barras padrão cinzas/brancas do Windows por pílula fina escura com destaque ciano (sem setas), respiro lateral nos modais, *drag-to-scroll* também em `⚙ Opções` e `ⓘ Sobre` (ignorando cliques diretos na barra) e altura máxima adaptativa à resolução da tela.
 
 ### Alterado
 

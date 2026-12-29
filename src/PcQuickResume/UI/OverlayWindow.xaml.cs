@@ -108,6 +108,8 @@ namespace PcQuickResume.UI
             AttachDragScroll(StoreTabsScrollViewer, Orientation.Horizontal);
             AttachDragScroll(HistoryScrollViewer, Orientation.Vertical);
             AttachDragScroll(GameDetailsScrollViewer, Orientation.Vertical);
+            AttachDragScroll(SettingsScrollViewer, Orientation.Vertical);
+            AttachDragScroll(AboutScrollViewer, Orientation.Vertical);
 
             _manager.SlotsChanged += () => Dispatcher.BeginInvoke(() => RefreshAll());
             _playtime.PlaytimeChanged += () => Dispatcher.BeginInvoke(() =>
@@ -216,7 +218,8 @@ namespace PcQuickResume.UI
 
             sv.PreviewMouseLeftButtonDown += (s, e) =>
             {
-                if (e.OriginalSource is TextBox || e.OriginalSource is ComboBox)
+                if (e.OriginalSource is TextBox || e.OriginalSource is ComboBox ||
+                    IsInsideScrollBar(e.OriginalSource as DependencyObject))
                     return;
 
                 isDown = true;
@@ -274,6 +277,18 @@ namespace PcQuickResume.UI
             };
         }
 
+        private static bool IsInsideScrollBar(DependencyObject? source)
+        {
+            DependencyObject? current = source;
+            while (current != null)
+            {
+                if (current is System.Windows.Controls.Primitives.ScrollBar)
+                    return true;
+                current = VisualTreeHelper.GetParent(current);
+            }
+            return false;
+        }
+
         private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
         {
             ApplyResponsiveLayout();
@@ -309,6 +324,12 @@ namespace PcQuickResume.UI
             SessionHistoryModal.Margin = modalNegMargin;
             GameDetailsModal.Margin = modalNegMargin;
             AboutModal.Margin = modalNegMargin;
+
+            double maxModalHeight = Math.Max(480, _effectiveHeight - (_isCompactLayout ? 28 : 64));
+            SettingsCardBorder.MaxHeight = maxModalHeight;
+            GameDetailsCardBorder.MaxHeight = maxModalHeight;
+            AboutCardBorder.MaxHeight = maxModalHeight;
+            HistoryCardBorder.MaxHeight = maxModalHeight;
 
             AppTitleText.FontSize = _isCompactLayout ? 20 : 26;
             SearchBox.Width = _isCompactLayout ? 140 : 200;

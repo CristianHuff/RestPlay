@@ -1,6 +1,6 @@
 # PC Quick Resume
 
-Utilitário leve, gratuito e de código aberto (**GNU GPLv3**) para Windows (C# / .NET 9, zero dependências NuGet externas), inspirado no *Quick Resume* dos consoles Xbox Series e no *Nyrna*. Feito para quem joga remotamente via **Sunshine + Moonlight** (Nintendo Switch, celular, notebook ou TV 4K) e trabalha via **RDP** no mesmo usuário do Windows.
+Utilitário leve, gratuito e de código aberto (**GNU GPLv3**) para Windows (C# / .NET 9, zero dependências NuGet externas), inspirado no *Quick Resume* dos consoles Xbox Series e no *Nyrna*. Criado para pausar jogos longos offline sem save livre, alternar entre até 3 jogos e liberar recursos da máquina (CPU, GPU e RAM) para quem precisa realizar outras tarefas ao mesmo tempo — com suporte completo a **Sunshine + Moonlight** (Nintendo Switch, celular, notebook ou TV 4K) e **RDP**.
 
 ## Recursos principais
 
