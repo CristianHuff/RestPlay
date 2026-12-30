@@ -47,6 +47,7 @@ namespace RestPlay.Tests
             RunTest("Beta 6: Steam SHA-1 covers, HID/trigger combos, plural & device_id", TestBeta6ControllerArtworkPluralAndSentryDeviceTag);
             RunTest("Beta 7: Universal controller protocols (Switch, DS4, DualSense, Xbox BLE)", TestUniversalControllerProtocolsMatrix);
             RunTest("Beta 8: Strict library confidence & WindowsApps/WhatsApp blocking", TestStrictLibraryConfidenceAndWindowsAppsProtection);
+            RunTest("Beta 9: UpdateService streaming download, progress & .part cleanup", () => TestUpdateStreamingDownloadAndProgress().GetAwaiter().GetResult());
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -969,6 +970,113 @@ namespace RestPlay.Tests
                     "P3R na biblioteca deve ser Confirmed");
                 Assert(mgr.ClassifyWindowConfidence(new TrackedWindowInfo { ProcessName = "wallpaper64", ExecutablePath = @"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe" }) == GameConfidence.Unconfirmed,
                     "Utilitário Steam não fixado deve ser Unconfirmed");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+
+        private sealed class FakeChunkedHandler : System.Net.Http.HttpMessageHandler
+        {
+            private readonly byte[] _payload;
+            private readonly bool _failMidStream;
+
+            public FakeChunkedHandler(byte[] payload, bool failMidStream)
+            {
+                _payload = payload;
+                _failMidStream = failMidStream;
+            }
+
+            protected override System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SendAsync(
+                System.Net.Http.HttpRequestMessage request,
+                CancellationToken cancellationToken)
+            {
+                var stream = _failMidStream
+                    ? (Stream)new FailingStream(_payload, _payload.Length / 2)
+                    : new MemoryStream(_payload, writable: false);
+                var content = new System.Net.Http.StreamContent(stream, 16384);
+                content.Headers.ContentLength = _payload.Length;
+                var resp = new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
+                return System.Threading.Tasks.Task.FromResult(resp);
+            }
+        }
+
+        private sealed class FailingStream : Stream
+        {
+            private readonly byte[] _data;
+            private readonly int _failAt;
+            private int _pos;
+
+            public FailingStream(byte[] data, int failAt) { _data = data; _failAt = failAt; }
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => _data.Length;
+            public override long Position { get => _pos; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (_pos >= _failAt)
+                    throw new IOException("Simulated network drop");
+                int toCopy = Math.Min(count, Math.Min(_failAt - _pos, _data.Length - _pos));
+                Buffer.BlockCopy(_data, _pos, buffer, offset, toCopy);
+                _pos += toCopy;
+                return toCopy;
+            }
+        }
+
+        private static async Task TestUpdateStreamingDownloadAndProgress()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "RestPlayUpdateStreamTest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                byte[] payload = new byte[256 * 1024];
+                new Random(42).NextBytes(payload);
+
+                string dest = Path.Combine(tempDir, "RestPlay-v0.9.0-beta.9-win-x64-standalone.zip");
+                var messages = new List<string>();
+                using (var client = new System.Net.Http.HttpClient(new FakeChunkedHandler(payload, failMidStream: false)) { Timeout = Timeout.InfiniteTimeSpan })
+                {
+                    await UpdateService.DownloadToFileWithProgressAsync(
+                        client,
+                        "https://example.test/update.zip",
+                        dest,
+                        "RestPlay-test.zip",
+                        m => messages.Add(m));
+                }
+
+                Assert(File.Exists(dest), "Arquivo final não foi criado.");
+                Assert(!File.Exists(dest + ".part"), "Arquivo .part residual deveria ser movido.");
+                byte[] written = await File.ReadAllBytesAsync(dest);
+                Assert(written.SequenceEqual(payload), "Conteúdo baixado difere do payload original.");
+                Assert(messages.Any(m => m.Contains("100%") && m.Contains("MB")), "Progresso final deve exibir MB e 100%.");
+
+                string failDest = Path.Combine(tempDir, "fail-update.zip");
+                bool threw = false;
+                using (var failClient = new System.Net.Http.HttpClient(new FakeChunkedHandler(payload, failMidStream: true)) { Timeout = Timeout.InfiniteTimeSpan })
+                {
+                    try
+                    {
+                        await UpdateService.DownloadToFileWithProgressAsync(
+                            failClient,
+                            "https://example.test/fail.zip",
+                            failDest,
+                            "fail-update.zip");
+                    }
+                    catch (IOException)
+                    {
+                        threw = true;
+                    }
+                }
+
+                Assert(threw, "Deveria propagar IOException em queda de rede.");
+                Assert(!File.Exists(failDest), "Arquivo final não deveria existir após falha.");
+                Assert(!File.Exists(failDest + ".part"), "Arquivo .part deveria ser limpo após falha.");
             }
             finally
             {

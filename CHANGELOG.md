@@ -4,6 +4,17 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.9.0-beta.9] - 2026-12-29
+
+### Corrigido
+
+- **Timeout no auto-update (`HttpClient.Timeout of 15 seconds elapsing`)**: separa o timeout da consulta à API do GitHub (**15 s**) do download do pacote `.zip` (**15 min** total + **45 s** de inatividade por chunk), passando a gravar em streaming (`HttpCompletionOption.ResponseHeadersRead`) via arquivo temporário `.part` com limpeza automática em caso de erro.
+- **Retry no `apply-update.ps1`**: aumenta a espera pelo encerramento do processo (de 10 s para 20 s) e adiciona 3 tentativas de cópia por arquivo para evitar bloqueios rápidos de antivírus/Windows Defender.
+
+### Adicionado
+
+- **Progresso real no download de atualização**: exibe MB baixados, tamanho total e percentual (`Baixando RestPlay-...zip (24,5 MB / 70,6 MB — 35%)...`) com atualização a cada ~150 ms e logs diagnósticos em `DiagnosticLogger`.
+
 ## [0.9.0-beta.8] - 2026-12-29
 
 ### Adicionado

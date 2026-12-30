@@ -3544,7 +3544,7 @@ namespace RestPlay.UI
         private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
         {
             CheckUpdateButton.IsEnabled = false;
-            AboutUpdateStatusText.Text = "Consultando GitHub Releases...";
+            AboutUpdateStatusText.Text = Loc.Pick("Consultando GitHub Releases...", "Checking GitHub Releases...");
             try
             {
                 _latestUpdateResult = await UpdateService.CheckForLatestReleaseAsync();

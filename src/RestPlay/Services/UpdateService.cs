@@ -37,13 +37,17 @@ namespace RestPlay.Services
 
         public static bool IsSelfUpdateSupported => !AppPaths.IsRunningInMsixContainer();
 
+        internal static readonly TimeSpan ApiCheckTimeout = TimeSpan.FromSeconds(15);
+        internal static readonly TimeSpan DownloadTotalTimeout = TimeSpan.FromMinutes(15);
+        internal static readonly TimeSpan DownloadStallTimeout = TimeSpan.FromSeconds(45);
+
         private static readonly HttpClient Client = CreateHttpClient();
 
         private static HttpClient CreateHttpClient()
         {
             var http = new HttpClient
             {
-                Timeout = TimeSpan.FromSeconds(15)
+                Timeout = Timeout.InfiniteTimeSpan
             };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("RestPlay/0.9 (+https://github.com/CristianHuff/RestPlay)");
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
@@ -95,14 +99,17 @@ namespace RestPlay.Services
 
             try
             {
-                using var resp = await Client.GetAsync(LatestReleaseApiUrl, ct).ConfigureAwait(false);
+                using var apiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                apiCts.CancelAfter(ApiCheckTimeout);
+
+                using var resp = await Client.GetAsync(LatestReleaseApiUrl, apiCts.Token).ConfigureAwait(false);
                 if (resp.StatusCode == HttpStatusCode.NotFound)
                 {
                     // Repositório ainda só possui pre-releases (betas): consulta a lista geral.
-                    using var listResp = await Client.GetAsync(ReleasesListApiUrl, ct).ConfigureAwait(false);
+                    using var listResp = await Client.GetAsync(ReleasesListApiUrl, apiCts.Token).ConfigureAwait(false);
                     if (listResp.IsSuccessStatusCode)
                     {
-                        string listJson = await listResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        string listJson = await listResp.Content.ReadAsStringAsync(apiCts.Token).ConfigureAwait(false);
                         return ParseGitHubReleaseJson(listJson, currentDisplay, DetectSelfContainedBuild());
                     }
 
@@ -130,7 +137,7 @@ namespace RestPlay.Services
                     };
                 }
 
-                string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                string json = await resp.Content.ReadAsStringAsync(apiCts.Token).ConfigureAwait(false);
                 bool isSelfContained = DetectSelfContainedBuild();
                 return ParseGitHubReleaseJson(json, currentDisplay, isSelfContained);
             }
@@ -279,7 +286,8 @@ namespace RestPlay.Services
             string targetDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string exePath = Environment.ProcessPath ?? Path.Combine(targetDir, "RestPlay.exe");
             string updatesDir = AppPaths.UpdatesDirectory;
-            string zipPath = Path.Combine(updatesDir, string.IsNullOrWhiteSpace(update.AssetName) ? "update.zip" : update.AssetName);
+            string assetFileName = string.IsNullOrWhiteSpace(update.AssetName) ? "update.zip" : update.AssetName;
+            string zipPath = Path.Combine(updatesDir, assetFileName);
             string stagingDir = Path.Combine(updatesDir, "staging");
             string scriptPath = Path.Combine(updatesDir, "apply-update.ps1");
 
@@ -289,15 +297,11 @@ namespace RestPlay.Services
                 if (Directory.Exists(stagingDir))
                     Directory.Delete(stagingDir, recursive: true);
 
-                progressCallback?.Invoke($"Baixando {update.AssetName}...");
-                using (var resp = await Client.GetAsync(update.DownloadUrl).ConfigureAwait(false))
-                {
-                    resp.EnsureSuccessStatusCode();
-                    byte[] data = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-                    await File.WriteAllBytesAsync(zipPath, data).ConfigureAwait(false);
-                }
+                DiagnosticLogger.Info("update", $"Iniciando download de atualização: {assetFileName} ({update.LatestVersion})");
+                await DownloadToFileWithProgressAsync(Client, update.DownloadUrl, zipPath, assetFileName, progressCallback).ConfigureAwait(false);
+                DiagnosticLogger.Info("update", $"Download da atualização concluído: {assetFileName}");
 
-                progressCallback?.Invoke("Extraindo arquivos da atualização...");
+                progressCallback?.Invoke(Loc.Pick("Extraindo arquivos da atualização...", "Extracting update files..."));
                 ZipFile.ExtractToDirectory(zipPath, stagingDir, overwriteFiles: true);
 
                 string psScript = BuildUpdaterPowerShellScript(
@@ -322,10 +326,111 @@ namespace RestPlay.Services
             }
             catch (Exception ex)
             {
+                DiagnosticLogger.Warn("update", $"Falha ao baixar/aplicar atualização ({assetFileName}): {ex.Message}");
                 return (false, Loc.Format(
                     "Falha ao baixar/aplicar atualização: {0}",
                     "Failed to download/apply update: {0}",
                     ex.Message));
+            }
+        }
+
+        internal static string FormatDownloadProgress(string assetDisplayName, long bytesRead, long? totalBytes)
+        {
+            double mbRead = bytesRead / (1024d * 1024d);
+            if (totalBytes.HasValue && totalBytes.Value > 0)
+            {
+                double mbTotal = totalBytes.Value / (1024d * 1024d);
+                int pct = (int)Math.Clamp(Math.Round((bytesRead * 100d) / totalBytes.Value), 0, 100);
+                return Loc.Format(
+                    "Baixando {0} ({1:0.0} MB / {2:0.0} MB — {3}%)...",
+                    "Downloading {0} ({1:0.0} MB / {2:0.0} MB — {3}%)...",
+                    assetDisplayName,
+                    mbRead,
+                    mbTotal,
+                    pct);
+            }
+
+            return Loc.Format(
+                "Baixando {0} ({1:0.0} MB)...",
+                "Downloading {0} ({1:0.0} MB)...",
+                assetDisplayName,
+                mbRead);
+        }
+
+        internal static async Task DownloadToFileWithProgressAsync(
+            HttpClient httpClient,
+            string downloadUrl,
+            string destinationPath,
+            string assetDisplayName,
+            Action<string>? progressCallback = null,
+            CancellationToken ct = default)
+        {
+            string? dir = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+
+            string partPath = destinationPath + ".part";
+            if (File.Exists(partPath))
+            {
+                try { File.Delete(partPath); } catch { }
+            }
+
+            using var totalCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            totalCts.CancelAfter(DownloadTotalTimeout);
+
+            try
+            {
+                progressCallback?.Invoke(Loc.Format("Baixando {0}...", "Downloading {0}...", assetDisplayName));
+
+                using var resp = await httpClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, totalCts.Token).ConfigureAwait(false);
+                resp.EnsureSuccessStatusCode();
+
+                long? totalBytes = resp.Content.Headers.ContentLength;
+                using var netStream = await resp.Content.ReadAsStreamAsync(totalCts.Token).ConfigureAwait(false);
+
+                byte[] buffer = new byte[81920];
+                long bytesRead = 0;
+                long lastReportTick = 0;
+
+                using (var fileStream = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 81920, useAsync: true))
+                {
+                    while (true)
+                    {
+                        using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(totalCts.Token);
+                        stallCts.CancelAfter(DownloadStallTimeout);
+
+                        int read = await netStream.ReadAsync(buffer.AsMemory(0, buffer.Length), stallCts.Token).ConfigureAwait(false);
+                        if (read <= 0)
+                            break;
+
+                        await fileStream.WriteAsync(buffer.AsMemory(0, read), totalCts.Token).ConfigureAwait(false);
+                        bytesRead += read;
+
+                        long nowTick = Environment.TickCount64;
+                        if (nowTick - lastReportTick >= 150)
+                        {
+                            lastReportTick = nowTick;
+                            progressCallback?.Invoke(FormatDownloadProgress(assetDisplayName, bytesRead, totalBytes));
+                        }
+                    }
+
+                    await fileStream.FlushAsync(totalCts.Token).ConfigureAwait(false);
+                }
+
+                progressCallback?.Invoke(FormatDownloadProgress(assetDisplayName, bytesRead, totalBytes ?? bytesRead));
+                File.Move(partPath, destinationPath, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(partPath))
+                        File.Delete(partPath);
+                }
+                catch
+                {
+                }
+                throw;
             }
         }
 
@@ -337,7 +442,7 @@ namespace RestPlay.Services
             return $@"
 $ErrorActionPreference = 'SilentlyContinue'
 $pidToWait = {pid}
-for ($i = 0; $i -lt 40; $i++) {{
+for ($i = 0; $i -lt 80; $i++) {{
     $proc = Get-Process -Id $pidToWait -ErrorAction SilentlyContinue
     if (-not $proc) {{ break }}
     Start-Sleep -Milliseconds 250
@@ -351,7 +456,14 @@ Get-ChildItem -Path $source -Recurse -File | ForEach-Object {{
     $targetFile = Join-Path $dest $rel
     $parent = Split-Path $targetFile -Parent
     if (-not (Test-Path $parent)) {{ New-Item -ItemType Directory -Path $parent -Force | Out-Null }}
-    Copy-Item -Path $_.FullName -Destination $targetFile -Force
+    for ($try = 0; $try -lt 3; $try++) {{
+        try {{
+            Copy-Item -Path $_.FullName -Destination $targetFile -Force -ErrorAction Stop
+            break
+        }} catch {{
+            Start-Sleep -Milliseconds 300
+        }}
+    }}
 }}
 if (Test-Path '{sExe}') {{
     Start-Process -FilePath '{sExe}' -ArgumentList '--show-overlay' -WorkingDirectory $dest
