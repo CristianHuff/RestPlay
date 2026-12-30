@@ -28,18 +28,6 @@ namespace RestPlay.Services
         private readonly DispatcherTimer _timer;
         private readonly int _comboHoldMs;
         private readonly NativeMethods.XInputButtons _primaryCombo;
-        private readonly NativeMethods.XInputButtons _switchEasyCombo =
-            NativeMethods.XInputButtons.LeftShoulder |
-            NativeMethods.XInputButtons.RightShoulder |
-            NativeMethods.XInputButtons.DPadDown;
-        private readonly NativeMethods.XInputButtons _fastPauseCombo =
-            NativeMethods.XInputButtons.LeftShoulder |
-            NativeMethods.XInputButtons.RightShoulder |
-            NativeMethods.XInputButtons.DPadUp;
-        private readonly NativeMethods.XInputButtons _fastResumeCombo =
-            NativeMethods.XInputButtons.LeftShoulder |
-            NativeMethods.XInputButtons.RightShoulder |
-            NativeMethods.XInputButtons.DPadRight;
         private readonly NativeMethods.XInputButtons _altCombo =
             NativeMethods.XInputButtons.LeftShoulder |
             NativeMethods.XInputButtons.RightShoulder |
@@ -182,6 +170,7 @@ namespace RestPlay.Services
         {
             if (_winMmRescanStopwatch.ElapsedMilliseconds >= 2000)
             {
+                _rawInput.RefreshConnectedDevices();
                 RefreshWinMmDevices();
                 _winMmRescanStopwatch.Restart();
             }
@@ -469,7 +458,11 @@ namespace RestPlay.Services
             uint cbSize = (uint)Marshal.SizeOf<NativeMethods.JOYINFOEX>();
             foreach (var (id, caps) in _winMmPads)
             {
-                if (xinputRecentlyActive && caps.wMid != 0x054C && caps.wMid != 0x057E)
+                // Switch (0x057E) e Sony (0x054C) usam protocolos nativos decodificados no RawInput;
+                // WinMM do Windows corrompe o byte de relógio 60Hz do Switch Pro gerando botões fantasmas!
+                if (caps.wMid is 0x057E or 0x054C || _rawInput.HasActiveDeviceForVendor(caps.wMid))
+                    continue;
+                if (xinputRecentlyActive)
                     continue;
 
                 var info = new NativeMethods.JOYINFOEX
@@ -533,7 +526,8 @@ namespace RestPlay.Services
             ushort[] pressedUsages,
             uint dwPov,
             out byte lt,
-            out byte rt)
+            out byte rt,
+            bool forceBle15Button = false)
         {
             lt = 0;
             rt = 0;
@@ -588,7 +582,7 @@ namespace RestPlay.Services
                     }
                 }
             }
-            else if (vendorId == 0x045E && productId is 0x02E0 or 0x0B13 or 0x0B20 or 0x0B22)
+            else if (forceBle15Button || (vendorId == 0x045E && productId is 0x02E0 or 0x0B13 or 0x0B20 or 0x0B22))
             {
                 // Xbox Wireless Bluetooth GATT HID (15-button layout)
                 foreach (ushort u in pressedUsages)
@@ -601,6 +595,8 @@ namespace RestPlay.Services
                         case 5: result |= NativeMethods.XInputButtons.Y; break;
                         case 7: result |= NativeMethods.XInputButtons.LeftShoulder; break;
                         case 8: result |= NativeMethods.XInputButtons.RightShoulder; break;
+                        case 9: lt = 255; break;
+                        case 10: rt = 255; break;
                         case 11: result |= NativeMethods.XInputButtons.Back; break;
                         case 12: result |= NativeMethods.XInputButtons.Start; break;
                         case 13: result |= NativeMethods.XInputButtons.Guide; break;
@@ -768,6 +764,7 @@ namespace RestPlay.Services
                 LastTrace = LastTraceSummary,
                 SwapConfirmCancel = SwapConfirmCancelButtons,
                 XInput = xinputSlots,
+                RawHID = _rawInput.GetDiagnosticDevicesSummary(),
                 WinMM = winMmList
             }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
         }

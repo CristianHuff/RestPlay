@@ -45,6 +45,7 @@ namespace RestPlay.Tests
             RunTest("Diagnostics logger, Sentry DSN/envelope & D-Input mapping", TestDiagnosticsSentryAndGamepadFixes);
             RunTest("Sentry fixes, GameConfidence & multi-window slot", TestSentryFixesConfidenceAndMultiWindow);
             RunTest("Beta 6: Steam SHA-1 covers, HID/trigger combos, plural & device_id", TestBeta6ControllerArtworkPluralAndSentryDeviceTag);
+            RunTest("Beta 7: Universal controller protocols (Switch, DS4, DualSense, Xbox BLE)", TestUniversalControllerProtocolsMatrix);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -834,6 +835,91 @@ namespace RestPlay.Tests
                    xbBle.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.RightShoulder) &&
                    xbBle.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.Guide),
                 "Xbox BLE HID deveria mapear A/LB/RB/Guide");
+        }
+
+        private static void TestUniversalControllerProtocolsMatrix()
+        {
+            // 1. Extração VID/PID em USB/BLE e Bluetooth Classic + nomes amigáveis
+            ushort vid = 0, pid = 0;
+            ControllerProtocolDecoder.ExtractVidPidFromDevicePath(@"\\?\HID#VID_057E&PID_2009#7&35c399e5&0&0000#{4d1e55b2}", ref vid, ref pid);
+            Assert(vid == 0x057E && pid == 0x2009, $"USB VID/PID inválido: {vid:X4}:{pid:X4}");
+            Assert(ControllerProtocolDecoder.ResolveFriendlyControllerName(vid, pid, null, null) == "Nintendo Switch Pro", "Nome Switch Pro incorreto");
+
+            vid = 0; pid = 0;
+            ControllerProtocolDecoder.ExtractVidPidFromDevicePath(@"\\?\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&0ce6#8&1234", ref vid, ref pid);
+            Assert(vid == 0x054C && pid == 0x0CE6, $"BT Classic VID/PID inválido: {vid:X4}:{pid:X4}");
+            Assert(ControllerProtocolDecoder.ResolveFriendlyControllerName(vid, pid, null, null) == "PS5 DualSense", "Nome DualSense incorreto");
+
+            // 2. Switch Pro 0x30 (byte 1 = timer 60Hz girando + ruído IMU nos bytes 13..48 => 0 botões fantasmas!)
+            int cx = 0, cy = 0;
+            byte[] swIdle = new byte[49];
+            swIdle[0] = 0x30;
+            swIdle[6] = 0x00; swIdle[7] = 0x08; swIdle[8] = 0x80; // ~2048, ~2048
+            for (int t = 0; t < 256; t++)
+            {
+                swIdle[1] = (byte)t;
+                swIdle[15] = (byte)(t ^ 0xAA);
+                Assert(ControllerProtocolDecoder.TryDecodeNintendoSwitch(0x2009, swIdle, ref cx, ref cy, out var idleDec), "Switch idle falhou");
+                Assert(idleDec.Valid && idleDec.Buttons == RestPlay.Interop.NativeMethods.XInputButtons.None && idleDec.ThumbLX == 0 && idleDec.ThumbLY == 0,
+                    $"Timer 60Hz (t={t}) gerou botão fantasma: {idleDec.Buttons}");
+            }
+
+            // Switch Pro 0x30 ativo: R (0x40) + ZR (0x80), Home (0x10), L (0x40) + DPadDown (0x01)
+            byte[] swActive = (byte[])swIdle.Clone();
+            swActive[3] = 0xC0; // R + ZR
+            swActive[4] = 0x10; // Home
+            swActive[5] = 0x41; // L + DPadDown
+            Assert(ControllerProtocolDecoder.TryDecodeNintendoSwitch(0x2009, swActive, ref cx, ref cy, out var actDec), "Switch ativo falhou");
+            Assert(actDec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.LeftShoulder) &&
+                   actDec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.RightShoulder) &&
+                   actDec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.DPadDown) &&
+                   actDec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.Guide) &&
+                   actDec.RightTrigger == 255,
+                $"Switch Pro ativo incorreto: {actDec.Buttons}");
+
+            // Switch handshake 0x81 => Valid == false
+            byte[] swHandshake = new byte[] { 0x81, 0x01, 0x02 };
+            Assert(ControllerProtocolDecoder.TryDecodeNintendoSwitch(0x2009, swHandshake, ref cx, ref cy, out var hsDec) && !hsDec.Valid,
+                "Handshake 0x81 deve ser ignorado (Valid=false)");
+
+            // 3. DualShock 4 USB (0x01) e Bluetooth (0x11)
+            byte[] ds4Usb = new byte[12];
+            ds4Usb[0] = 0x01; ds4Usb[1] = 128; ds4Usb[2] = 128;
+            ds4Usb[5] = 0x20 | 0x04; // Cross (A) + DPadDown (4)
+            ds4Usb[6] = 0x03;        // L1 + R1
+            ds4Usb[7] = 0x01;        // PS (Guide)
+            ds4Usb[8] = 200; ds4Usb[9] = 180;
+            Assert(ControllerProtocolDecoder.TryDecodeSony(0x09CC, ds4Usb, out var ds4Dec) && ds4Dec.Valid &&
+                   ds4Dec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.A) &&
+                   ds4Dec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.DPadDown) &&
+                   ds4Dec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.LeftShoulder) &&
+                   ds4Dec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.RightShoulder) &&
+                   ds4Dec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.Guide) &&
+                   ds4Dec.LeftTrigger == 200 && ds4Dec.RightTrigger == 180,
+                "DS4 USB 0x01 incorreto");
+
+            byte[] ds4Bt = new byte[14];
+            ds4Bt[0] = 0x11; ds4Bt[3] = 128; ds4Bt[4] = 128;
+            ds4Bt[7] = 0x40 | 0x08; // Circle (B) + Hat neutral (8)
+            Assert(ControllerProtocolDecoder.TryDecodeSony(0x09CC, ds4Bt, out var ds4BtDec) && ds4BtDec.Valid &&
+                   ds4BtDec.Buttons == RestPlay.Interop.NativeMethods.XInputButtons.B,
+                "DS4 BT 0x11 incorreto");
+
+            // 4. DualSense Extended BT (0x31, 78 bytes, offset = 2, seq byte 8 ignorado)
+            byte[] dsBt = new byte[78];
+            dsBt[0] = 0x31; dsBt[2] = 128; dsBt[3] = 128;
+            dsBt[6] = 250; dsBt[7] = 120; // LT / RT
+            dsBt[8] = 0xFF;               // sequence counter — must be ignored!
+            dsBt[9] = 0x20 | 0x08;        // Cross (A) + neutral hat
+            dsBt[10] = 0x03;              // L1 + R1
+            dsBt[11] = 0x01;              // PS (Guide)
+            Assert(ControllerProtocolDecoder.TryDecodeSony(0x0CE6, dsBt, out var dsBtDec) && dsBtDec.Valid &&
+                   dsBtDec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.A) &&
+                   dsBtDec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.LeftShoulder) &&
+                   dsBtDec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.RightShoulder) &&
+                   dsBtDec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.Guide) &&
+                   dsBtDec.LeftTrigger == 250 && dsBtDec.RightTrigger == 120,
+                "DualSense Extended BT 0x31 incorreto");
         }
     }
 }

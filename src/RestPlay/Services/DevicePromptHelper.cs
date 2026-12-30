@@ -51,18 +51,25 @@ namespace RestPlay.Services
                 return ControlProfileKind.Keyboard;
             }
 
-            // Resolução HD 1280x720 típica do Nintendo Switch no Moonlight
-            if (viewportWidth > 0 && viewportWidth <= 1380 && viewportHeight > 0 && viewportHeight <= 820)
-                return ControlProfileKind.Switch;
-
-            if (activeControllerLabel.Contains("Nintendo Switch", StringComparison.OrdinalIgnoreCase))
-                return ControlProfileKind.Switch;
-
-            if (activeControllerLabel.Contains("DS4", StringComparison.OrdinalIgnoreCase) ||
+            if (activeControllerLabel.Contains("DualSense", StringComparison.OrdinalIgnoreCase) ||
+                activeControllerLabel.Contains("DualShock", StringComparison.OrdinalIgnoreCase) ||
+                activeControllerLabel.Contains("DS4", StringComparison.OrdinalIgnoreCase) ||
+                activeControllerLabel.Contains("PS4", StringComparison.OrdinalIgnoreCase) ||
+                activeControllerLabel.Contains("PS5", StringComparison.OrdinalIgnoreCase) ||
                 activeControllerLabel.Contains("PlayStation", StringComparison.OrdinalIgnoreCase))
             {
                 return ControlProfileKind.PlayStation;
             }
+
+            if (activeControllerLabel.Contains("Switch", StringComparison.OrdinalIgnoreCase) ||
+                activeControllerLabel.Contains("Joy-Con", StringComparison.OrdinalIgnoreCase))
+            {
+                return ControlProfileKind.Switch;
+            }
+
+            // Resolução HD 1280x720 típica do Nintendo Switch no Moonlight (quando XInput genérico)
+            if (viewportWidth > 0 && viewportWidth <= 1380 && viewportHeight > 0 && viewportHeight <= 820)
+                return ControlProfileKind.Switch;
 
             return ControlProfileKind.Xbox;
         }

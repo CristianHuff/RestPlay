@@ -647,13 +647,55 @@ namespace RestPlay.Interop
             public ushort usUsage;
         }
 
-        [StructLayout(LayoutKind.Explicit)]
+        [StructLayout(LayoutKind.Explicit, Size = 32)]
         public struct RID_DEVICE_INFO
         {
             [FieldOffset(0)] public uint cbSize;
             [FieldOffset(4)] public uint dwType;
             [FieldOffset(8)] public RID_DEVICE_INFO_HID hid;
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RAWINPUTDEVICELIST
+        {
+            public IntPtr hDevice;
+            public uint dwType;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern uint GetRawInputDeviceList(
+            [In, Out] RAWINPUTDEVICELIST[]? pRawInputDeviceList,
+            ref uint puiNumDevices,
+            uint cbSize);
+
+        [DllImport("hid.dll")]
+        public static extern int HidP_GetButtonCaps(
+            int reportType,
+            IntPtr buttonCaps,
+            ref ushort buttonCapsLength,
+            IntPtr preparsedData);
+
+        [DllImport("hid.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool HidD_GetProductString(
+            IntPtr hidDeviceObject,
+            [Out] byte[] buffer,
+            uint bufferLength);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr CreateFileW(
+            string lpFileName,
+            uint dwDesiredAccess,
+            uint dwShareMode,
+            IntPtr lpSecurityAttributes,
+            uint dwCreationDisposition,
+            uint dwFlagsAndAttributes,
+            IntPtr hTemplateFile);
+
+        public const uint FILE_SHARE_READ = 0x00000001;
+        public const uint FILE_SHARE_WRITE = 0x00000002;
+        public const uint OPEN_EXISTING = 3;
+        public static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct HIDP_CAPS

@@ -4,6 +4,18 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.9.0-beta.7] - 2026-12-29
+
+### Corrigido
+
+- **Sentry `RESTPLAY-4` — Bug do Nintendo Switch Pro (`0x057E:0x2009`) fechando o app sozinho**: cria o decodificador nativo [`ControllerProtocolDecoder`](src/RestPlay/Services/ControllerProtocolDecoder.cs) para ler os relatórios nativos `0x30`/`0x21`/`0x31`/`0x32`/`0x33` (ignorando o byte 1 do relógio de 60Hz que antes disparava botão `B` fantasma!) e `0x3F` (BT simples), além de bloquear o `WinMM` bugado para Nintendo (`0x057E`) e Sony (`0x054C`).
+- **Nome bruto `\\?\HID#...` e perfil automático no cabeçalho**: corrige o tamanho de `RID_DEVICE_INFO` para `32` bytes no Windows x64, adiciona extração de `VID/PID` em caminhos USB e Bluetooth Classic (`VID&0002xxxx_PID&yyyy`), lê `HidD_GetProductString` e resolve nomes amigáveis (`Nintendo Switch Pro`, `PS5 DualSense`, `PS4 DualShock 4`, `Xbox Controller`, `8BitDo`, `GameSir`, `Logitech`).
+- **Perfil automático por controle antes da resolução 720p**: `DevicePromptHelper` agora prioriza o controle real (`Switch`/`Joy-Con`/`DualSense`/`DS4`) antes da heurística de resolução 720p.
+
+### Adicionado
+
+- **Decodificação nativa universal para USB, Dongle, Bluetooth Classic e BLE**: Switch Pro / Joy-Con (`0x30` / `0x3F`), DualShock 4 (`0x01` USB/dongle e `0x11` BT), DualSense / Edge (`0x01` USB/BT simples e `0x31` BT estendido), Xbox BLE 15-botões (`HidP_GetButtonCaps` + `Page 0x02` Brake/Accel) e poda de dispositivos desconectados via `GetRawInputDeviceList`.
+
 ## [0.9.0-beta.6] - 2026-12-29
 
 ### Corrigido
