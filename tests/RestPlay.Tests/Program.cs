@@ -44,6 +44,7 @@ namespace RestPlay.Tests
             RunTest("Unlimited slots, commit memory info & library view modes", TestUnlimitedSlotsAndViewModes);
             RunTest("Diagnostics logger, Sentry DSN/envelope & D-Input mapping", TestDiagnosticsSentryAndGamepadFixes);
             RunTest("Sentry fixes, GameConfidence & multi-window slot", TestSentryFixesConfidenceAndMultiWindow);
+            RunTest("Beta 6: Steam SHA-1 covers, HID/trigger combos, plural & device_id", TestBeta6ControllerArtworkPluralAndSentryDeviceTag);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -776,6 +777,63 @@ namespace RestPlay.Tests
             var restored = System.Text.Json.JsonSerializer.Deserialize<SuspendedSlot>(json);
             Assert(restored != null && restored.CompanionWindows.Count == 1 && restored.CompanionWindows[0].WindowHandle == 99999 && restored.CompanionWindows[0].WasTopMost,
                 "CompanionWindows deveria persistir em JSON");
+        }
+
+        private static void TestBeta6ControllerArtworkPluralAndSentryDeviceTag()
+        {
+            // 1. FindSteamCachedCover busca recursivamente em subpastas SHA-1 e ignora mini-ícones < 4 KB
+            string tempSteam = Path.Combine(Path.GetTempPath(), "RestPlaySteamCoverTest-" + Guid.NewGuid().ToString("N"));
+            string appDir = Path.Combine(tempSteam, "1066890");
+            string subDir = Path.Combine(appDir, "0faee2ce47f97562add92ba9029823cb6ed2596f");
+            Directory.CreateDirectory(subDir);
+            try
+            {
+                File.WriteAllBytes(Path.Combine(appDir, "tinyhash.jpg"), new byte[1024]);
+                string expectedPortrait = Path.Combine(subDir, "library_600x900.jpg");
+                File.WriteAllBytes(expectedPortrait, new byte[16384]);
+
+                string? found = GameArtworkResolver.FindSteamCachedCover(tempSteam, "1066890");
+                Assert(string.Equals(found, expectedPortrait, StringComparison.OrdinalIgnoreCase),
+                    $"Esperava capa vertical em subpasta SHA-1, obteve '{found}'");
+            }
+            finally
+            {
+                try { Directory.Delete(tempSteam, recursive: true); } catch { }
+            }
+
+            // 2. Pluralização correta
+            Loc.SetLanguage("pt-BR");
+            Assert(Loc.FormatSessions(1) == "1 sessão", $"Esperava '1 sessão', obteve '{Loc.FormatSessions(1)}'");
+            Assert(Loc.FormatSessions(5) == "5 sessões", $"Esperava '5 sessões', obteve '{Loc.FormatSessions(5)}'");
+            Loc.SetLanguage("en-US");
+            Assert(Loc.FormatSessions(1) == "1 session", $"Expected '1 session', got '{Loc.FormatSessions(1)}'");
+            Assert(Loc.FormatSessions(5) == "5 sessions", $"Expected '5 sessions', got '{Loc.FormatSessions(5)}'");
+            Loc.SetLanguage("pt-BR");
+
+            // 3. Sentry device_id anônimo (8 chars hex, sem MachineName)
+            string devId = SentryReporter.GetAnonymousDeviceId();
+            Assert(devId.Length == 8 && devId.All(Uri.IsHexDigit), $"device_id inválido: '{devId}'");
+            Assert(!devId.Contains(Environment.MachineName, StringComparison.OrdinalIgnoreCase), "device_id não pode expor MachineName");
+
+            // 4. Combos com LB+RB e LT+RT + mapeamento HID (DualSense e Xbox BLE)
+            Assert(GamepadInputService.IsComboSatisfied(
+                RestPlay.Interop.NativeMethods.XInputButtons.LeftShoulder |
+                RestPlay.Interop.NativeMethods.XInputButtons.RightShoulder |
+                RestPlay.Interop.NativeMethods.XInputButtons.DPadDown,
+                0, 0, RestPlay.Interop.NativeMethods.XInputButtons.DPadDown), "LB+RB+Down deveria disparar combo");
+            Assert(GamepadInputService.IsComboSatisfied(
+                RestPlay.Interop.NativeMethods.XInputButtons.DPadDown,
+                240, 240, RestPlay.Interop.NativeMethods.XInputButtons.DPadDown), "LT+RT+Down deveria disparar combo");
+
+            var dsButtons = GamepadInputService.MapHidButtons(0x054C, 0x0CE6, new ushort[] { 2, 5, 6, 7, 8 }, 18000, out byte lt, out byte rt);
+            Assert(dsButtons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.A) && lt == 255 && rt == 255,
+                "DualSense HID deveria mapear Cross=A e L2/R2=LT/RT");
+            var xbBle = GamepadInputService.MapHidButtons(0x045E, 0x02E0, new ushort[] { 1, 7, 8, 13 }, RestPlay.Interop.NativeMethods.JOY_POVCENTERED, out _, out _);
+            Assert(xbBle.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.A) &&
+                   xbBle.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.LeftShoulder) &&
+                   xbBle.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.RightShoulder) &&
+                   xbBle.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.Guide),
+                "Xbox BLE HID deveria mapear A/LB/RB/Guide");
         }
     }
 }

@@ -558,9 +558,159 @@ namespace RestPlay.Interop
             public string szOEMVxD;
         }
 
-        // xinput
+        // xinput (inclui ordinal #100 XInputGetStateEx para ler botão Guide / Home)
+        [DllImport("xinput1_4.dll", EntryPoint = "#100")]
+        private static extern uint XInputGetStateEx14(uint dwUserIndex, out XInputState pState);
+
         [DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")]
         public static extern uint XInputGetState(uint dwUserIndex, out XInputState pState);
+
+        [DllImport("xinput9_1_0.dll", EntryPoint = "XInputGetState")]
+        private static extern uint XInputGetState910(uint dwUserIndex, out XInputState pState);
+
+        private static bool _xinputExUnavailable;
+        private static bool _xinput14Unavailable;
+
+        public static uint TryReadXInputState(uint dwUserIndex, out XInputState pState)
+        {
+            if (!_xinputExUnavailable)
+            {
+                try
+                {
+                    return XInputGetStateEx14(dwUserIndex, out pState);
+                }
+                catch
+                {
+                    _xinputExUnavailable = true;
+                }
+            }
+
+            if (!_xinput14Unavailable)
+            {
+                try
+                {
+                    return XInputGetState(dwUserIndex, out pState);
+                }
+                catch
+                {
+                    _xinput14Unavailable = true;
+                }
+            }
+
+            try
+            {
+                return XInputGetState910(dwUserIndex, out pState);
+            }
+            catch
+            {
+                pState = default;
+                return 1167; // ERROR_DEVICE_NOT_CONNECTED
+            }
+        }
+
+        // Raw Input + HID (funciona em background via RIDEV_INPUTSINK mesmo com Overlay oculto)
+        public const int WM_INPUT = 0x00FF;
+        public const uint RIDEV_INPUTSINK = 0x00000100;
+        public const uint RID_INPUT = 0x10000003;
+        public const uint RIM_TYPEHID = 2;
+        public const uint RIDI_PREPARSEDDATA = 0x20000005;
+        public const uint RIDI_DEVICENAME = 0x20000007;
+        public const uint RIDI_DEVICEINFO = 0x2000000b;
+        public const int HIDP_STATUS_SUCCESS = 0x00110000;
+        public const int HidP_Input = 0;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RAWINPUTDEVICE
+        {
+            public ushort usUsagePage;
+            public ushort usUsage;
+            public uint dwFlags;
+            public IntPtr hwndTarget;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RAWINPUTHEADER
+        {
+            public uint dwType;
+            public uint dwSize;
+            public IntPtr hDevice;
+            public IntPtr wParam;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RID_DEVICE_INFO_HID
+        {
+            public uint dwVendorId;
+            public uint dwProductId;
+            public uint dwVersionNumber;
+            public ushort usUsagePage;
+            public ushort usUsage;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        public struct RID_DEVICE_INFO
+        {
+            [FieldOffset(0)] public uint cbSize;
+            [FieldOffset(4)] public uint dwType;
+            [FieldOffset(8)] public RID_DEVICE_INFO_HID hid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct HIDP_CAPS
+        {
+            public ushort Usage;
+            public ushort UsagePage;
+            public ushort InputReportByteLength;
+            public ushort OutputReportByteLength;
+            public ushort FeatureReportByteLength;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 17)]
+            public ushort[] Reserved;
+            public ushort NumberLinkCollectionNodes;
+            public ushort NumberInputButtonCaps;
+            public ushort NumberInputValueCaps;
+            public ushort NumberInputDataIndices;
+            public ushort NumberOutputButtonCaps;
+            public ushort NumberOutputValueCaps;
+            public ushort NumberOutputDataIndices;
+            public ushort NumberFeatureButtonCaps;
+            public ushort NumberFeatureValueCaps;
+            public ushort NumberFeatureDataIndices;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] pRawInputDevices, uint uiNumDevices, uint cbSize);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern uint GetRawInputDeviceInfoW(IntPtr hDevice, uint uiCommand, IntPtr pData, ref uint pcbSize);
+
+        [DllImport("hid.dll")]
+        public static extern int HidP_GetCaps(IntPtr preparsedData, out HIDP_CAPS capabilities);
+
+        [DllImport("hid.dll")]
+        public static extern int HidP_GetUsages(
+            int reportType,
+            ushort usagePage,
+            ushort linkCollection,
+            [Out] ushort[] usageList,
+            ref uint usageLength,
+            IntPtr preparsedData,
+            IntPtr report,
+            uint reportLength);
+
+        [DllImport("hid.dll")]
+        public static extern int HidP_GetUsageValue(
+            int reportType,
+            ushort usagePage,
+            ushort linkCollection,
+            ushort usage,
+            out uint usageValue,
+            IntPtr preparsedData,
+            IntPtr report,
+            uint reportLength);
 
         // winmm
         [DllImport("winmm.dll")]

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -80,6 +81,13 @@ namespace RestPlay.Services
             return true;
         }
 
+        public static string GetAnonymousDeviceId()
+        {
+            string raw = "RestPlay:" + (Environment.MachineName ?? "pc").ToUpperInvariant();
+            byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(raw));
+            return Convert.ToHexString(hash).Substring(0, 8).ToLowerInvariant();
+        }
+
         public static byte[] BuildSentryEnvelopeBytes(
             ParsedSentryDsn dsn,
             string message,
@@ -125,9 +133,28 @@ namespace RestPlay.Services
             var tags = new Dictionary<string, string>
             {
                 ["app"] = "RestPlay",
+                ["device_id"] = GetAnonymousDeviceId(),
                 ["os"] = Environment.OSVersion.Platform.ToString(),
                 ["is_msix"] = AppPaths.IsRunningInMsixContainer().ToString()
             };
+
+            if (!string.IsNullOrWhiteSpace(controllersJson))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(controllersJson);
+                    if (doc.RootElement.TryGetProperty("ActiveLabel", out var labelProp))
+                    {
+                        string? activeLabel = labelProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(activeLabel))
+                            tags["controller"] = DiagnosticLogger.Sanitize(activeLabel);
+                    }
+                }
+                catch
+                {
+                    // Ignore malformed controller dump.
+                }
+            }
 
             var extra = new Dictionary<string, string>
             {

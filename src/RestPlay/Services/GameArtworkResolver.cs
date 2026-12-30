@@ -202,37 +202,65 @@ namespace RestPlay.Services
             return string.Empty;
         }
 
-        private static string? FindSteamCachedCover(string steamCacheDir, string appId)
+        internal static string? FindSteamCachedCover(string steamCacheDir, string appId)
         {
             string appDir = Path.Combine(steamCacheDir, appId);
             if (Directory.Exists(appDir))
             {
-                string[] preferred = { "library_600x900.jpg", "library_capsule.jpg", "header.jpg" };
-                foreach (string name in preferred)
-                {
-                    string p = Path.Combine(appDir, name);
-                    if (File.Exists(p))
-                        return p;
-                }
-
-                var candidates = Directory.EnumerateFiles(appDir, "*.*", SearchOption.TopDirectoryOnly)
+                var allImages = Directory.EnumerateFiles(appDir, "*.*", SearchOption.AllDirectories)
                     .Where(f =>
                     {
                         string ext = Path.GetExtension(f).ToLowerInvariant();
-                        if (ext is not (".jpg" or ".jpeg" or ".png"))
+                        if (ext is not (".jpg" or ".jpeg" or ".png" or ".webp"))
                             return false;
+                        try
+                        {
+                            return new FileInfo(f).Length >= 4096;
+                        }
+                        catch
+                        {
+                            return false;
+                        }
+                    })
+                    .ToList();
+
+                // 1. Capas verticais oficiais (inclusive em subpastas SHA-1 da Steam moderna)
+                string? portrait600 = allImages.FirstOrDefault(f =>
+                    Path.GetFileNameWithoutExtension(f).Equals("library_600x900", StringComparison.OrdinalIgnoreCase));
+                if (portrait600 != null)
+                    return portrait600;
+
+                string? capsule = allImages.FirstOrDefault(f =>
+                    Path.GetFileNameWithoutExtension(f).Equals("library_capsule", StringComparison.OrdinalIgnoreCase));
+                if (capsule != null)
+                    return capsule;
+
+                string? any600 = allImages.FirstOrDefault(f =>
+                    Path.GetFileNameWithoutExtension(f).Contains("600x900", StringComparison.OrdinalIgnoreCase));
+                if (any600 != null)
+                    return any600;
+
+                // 2. Fallback para header horizontal (será enquadrado com blur + Uniform)
+                string? header = allImages.FirstOrDefault(f =>
+                {
+                    string n = Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
+                    return n is "library_header" or "header";
+                });
+                if (header != null)
+                    return header;
+
+                // 3. Maior imagem válida que não seja blur/hero/logo/icon
+                var candidates = allImages
+                    .Where(f =>
+                    {
                         string n = Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
-                        return !n.Contains("blur") && !n.Contains("hero") && !n.Contains("logo");
+                        return !n.Contains("blur") && !n.Contains("hero") && !n.Contains("logo") && !n.Contains("icon");
                     })
                     .OrderByDescending(f => new FileInfo(f).Length)
                     .ToList();
 
-                if (candidates.Count > 0)
+                if (candidates.Count > 0 && new FileInfo(candidates[0]).Length >= 8192)
                     return candidates[0];
-
-                string hero = Path.Combine(appDir, "library_hero.jpg");
-                if (File.Exists(hero))
-                    return hero;
             }
 
             string[] legacy =

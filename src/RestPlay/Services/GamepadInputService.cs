@@ -46,11 +46,18 @@ namespace RestPlay.Services
             NativeMethods.XInputButtons.Back;
 
         private readonly Stopwatch _comboStopwatch = new Stopwatch();
+        private readonly Stopwatch _comboGraceStopwatch = new Stopwatch();
         private readonly Stopwatch _fastPauseStopwatch = new Stopwatch();
+        private readonly Stopwatch _fastPauseGraceStopwatch = new Stopwatch();
         private readonly Stopwatch _fastResumeStopwatch = new Stopwatch();
+        private readonly Stopwatch _fastResumeGraceStopwatch = new Stopwatch();
         private readonly Stopwatch _guideStopwatch = new Stopwatch();
+        private readonly Stopwatch _guideGraceStopwatch = new Stopwatch();
         private readonly Stopwatch _winMmRescanStopwatch = new Stopwatch();
         private readonly List<(uint Id, NativeMethods.JOYCAPSW Caps)> _winMmPads = new List<(uint, NativeMethods.JOYCAPSW)>();
+        private readonly RawInputGamepadReader _rawInput = new RawInputGamepadReader();
+        private long _lastActiveXInputTick;
+        private string _lastDiagnosticTraceKey = string.Empty;
 
         private bool _comboArmed = true;
         private bool _fastPauseArmed = true;
@@ -107,9 +114,37 @@ namespace RestPlay.Services
         {
             public bool Connected;
             public string DeviceName;
+            public string BackendTag;
             public NativeMethods.XInputButtons Buttons;
+            public byte LeftTrigger;
+            public byte RightTrigger;
             public short ThumbLX;
             public short ThumbLY;
+        }
+
+        public static bool IsIgnoredDeviceName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return false;
+            string lower = name.ToLowerInvariant();
+            return IgnoredDeviceTerms.Any(term => lower.Contains(term));
+        }
+
+        internal static bool IsComboSatisfied(
+            NativeMethods.XInputButtons buttons,
+            byte lt,
+            byte rt,
+            NativeMethods.XInputButtons targetDpad)
+        {
+            bool shoulders = (buttons & (NativeMethods.XInputButtons.LeftShoulder | NativeMethods.XInputButtons.RightShoulder))
+                             == (NativeMethods.XInputButtons.LeftShoulder | NativeMethods.XInputButtons.RightShoulder);
+            bool triggers = lt >= 130 && rt >= 130;
+            return (shoulders || triggers) && (buttons & targetDpad) == targetDpad;
+        }
+
+        public void AttachWindowHandle(IntPtr hwnd)
+        {
+            _rawInput.Attach(hwnd);
         }
 
         public GamepadInputService(string comboSpec, int comboHoldMs = 350)
@@ -137,6 +172,7 @@ namespace RestPlay.Services
         {
             _timer.Stop();
             _timer.Tick -= OnTick;
+            _rawInput.Dispose();
         }
 
         public static bool HasStickDeflection(short lx, short ly) =>
@@ -175,12 +211,13 @@ namespace RestPlay.Services
 
             var buttons = pad.Buttons;
             bool comboPressed =
-                (buttons & _switchEasyCombo) == _switchEasyCombo ||
+                IsComboSatisfied(buttons, pad.LeftTrigger, pad.RightTrigger, NativeMethods.XInputButtons.DPadDown) ||
                 (buttons & _primaryCombo) == _primaryCombo ||
                 (buttons & _altCombo) == _altCombo;
 
             if (comboPressed)
             {
+                _comboGraceStopwatch.Reset();
                 if (!_comboStopwatch.IsRunning)
                     _comboStopwatch.Restart();
 
@@ -192,13 +229,20 @@ namespace RestPlay.Services
             }
             else
             {
-                _comboStopwatch.Reset();
-                _comboArmed = true;
+                if (!_comboGraceStopwatch.IsRunning)
+                    _comboGraceStopwatch.Restart();
+                if (_comboGraceStopwatch.ElapsedMilliseconds >= 80)
+                {
+                    _comboStopwatch.Reset();
+                    _comboGraceStopwatch.Reset();
+                    _comboArmed = true;
+                }
             }
 
-            // Fast Pause: L + R + Cima (350ms)
-            if ((buttons & _fastPauseCombo) == _fastPauseCombo)
+            // Fast Pause: L + R + Cima ou LT + RT + Cima (350ms, tolerância 80ms)
+            if (IsComboSatisfied(buttons, pad.LeftTrigger, pad.RightTrigger, NativeMethods.XInputButtons.DPadUp))
             {
+                _fastPauseGraceStopwatch.Reset();
                 if (!_fastPauseStopwatch.IsRunning)
                     _fastPauseStopwatch.Restart();
 
@@ -210,13 +254,20 @@ namespace RestPlay.Services
             }
             else
             {
-                _fastPauseStopwatch.Reset();
-                _fastPauseArmed = true;
+                if (!_fastPauseGraceStopwatch.IsRunning)
+                    _fastPauseGraceStopwatch.Restart();
+                if (_fastPauseGraceStopwatch.ElapsedMilliseconds >= 80)
+                {
+                    _fastPauseStopwatch.Reset();
+                    _fastPauseGraceStopwatch.Reset();
+                    _fastPauseArmed = true;
+                }
             }
 
-            // Fast Resume último slot: L + R + Direita (350ms)
-            if ((buttons & _fastResumeCombo) == _fastResumeCombo)
+            // Fast Resume último slot: L + R + Direita ou LT + RT + Direita (350ms, tolerância 80ms)
+            if (IsComboSatisfied(buttons, pad.LeftTrigger, pad.RightTrigger, NativeMethods.XInputButtons.DPadRight))
             {
+                _fastResumeGraceStopwatch.Reset();
                 if (!_fastResumeStopwatch.IsRunning)
                     _fastResumeStopwatch.Restart();
 
@@ -228,13 +279,20 @@ namespace RestPlay.Services
             }
             else
             {
-                _fastResumeStopwatch.Reset();
-                _fastResumeArmed = true;
+                if (!_fastResumeGraceStopwatch.IsRunning)
+                    _fastResumeGraceStopwatch.Restart();
+                if (_fastResumeGraceStopwatch.ElapsedMilliseconds >= 80)
+                {
+                    _fastResumeStopwatch.Reset();
+                    _fastResumeGraceStopwatch.Reset();
+                    _fastResumeArmed = true;
+                }
             }
 
             // Botão Home/PS/Guide segurado por 550ms também abre/fecha o Overlay.
             if (buttons.HasFlag(NativeMethods.XInputButtons.Guide))
             {
+                _guideGraceStopwatch.Reset();
                 if (!_guideStopwatch.IsRunning)
                     _guideStopwatch.Restart();
 
@@ -246,15 +304,33 @@ namespace RestPlay.Services
             }
             else
             {
-                _guideStopwatch.Reset();
-                _guideArmed = true;
+                if (!_guideGraceStopwatch.IsRunning)
+                    _guideGraceStopwatch.Restart();
+                if (_guideGraceStopwatch.ElapsedMilliseconds >= 80)
+                {
+                    _guideStopwatch.Reset();
+                    _guideGraceStopwatch.Reset();
+                    _guideArmed = true;
+                }
             }
 
             ushort rawButtons = (ushort)buttons;
+            bool hasTriggerMotion = pad.LeftTrigger > 80 || pad.RightTrigger > 80;
             bool hasStickMotion = HasStickDeflection(pad.ThumbLX, pad.ThumbLY);
-            if (rawButtons != 0 || hasStickMotion)
+            if (rawButtons != 0 || hasTriggerMotion || hasStickMotion)
             {
                 MarkPhysicalInput();
+            }
+
+            // Atualiza diagnóstico ao vivo quando botões, triggers ou analógico mudam significativamente.
+            string traceKey = $"{pad.BackendTag}|{rawButtons}|{pad.LeftTrigger / 16}|{pad.RightTrigger / 16}|{pad.ThumbLX / 2048}|{pad.ThumbLY / 2048}";
+            if ((rawButtons != 0 || hasTriggerMotion || hasStickMotion) &&
+                !string.Equals(traceKey, _lastDiagnosticTraceKey, StringComparison.Ordinal))
+            {
+                _lastDiagnosticTraceKey = traceKey;
+                string trace = $"[{pad.BackendTag}] {pad.DeviceName} | btn={buttons} | LT={pad.LeftTrigger} RT={pad.RightTrigger} | LX={pad.ThumbLX} LY={pad.ThumbLY}";
+                LastTraceSummary = trace;
+                DiagnosticTraceChanged?.Invoke(trace);
             }
 
             if (!IsOverlayOpen)
@@ -276,10 +352,8 @@ namespace RestPlay.Services
 
             if (pressedEdge != 0)
             {
-                string trace = $"{pad.DeviceName} | btn={((NativeMethods.XInputButtons)pressedEdge)} | LX={pad.ThumbLX} LY={pad.ThumbLY}";
-                LastTraceSummary = trace;
-                DiagnosticTraceChanged?.Invoke(trace);
-                DiagnosticLogger.Info("Gamepad", trace);
+                string logTrace = $"[{pad.BackendTag}] {pad.DeviceName} | btn={((NativeMethods.XInputButtons)pressedEdge)} | LT={pad.LeftTrigger} RT={pad.RightTrigger} | LX={pad.ThumbLX} LY={pad.ThumbLY}";
+                DiagnosticLogger.Info("Gamepad", logTrace);
             }
 
             bool pressedA = (pressedEdge & (ushort)NativeMethods.XInputButtons.A) != 0;
@@ -325,42 +399,77 @@ namespace RestPlay.Services
         private UnifiedPadState ReadUnifiedPadState()
         {
             UnifiedPadState firstConnected = default;
-            bool hasXInput = false;
 
-            // 1. XInput (Xbox / ViGEm Xbox 360)
+            // 1. XInput (Xbox / ViGEm Xbox 360) com ordinal #100 (Guide / Home)
             for (uint i = 0; i < 4; i++)
             {
-                if (NativeMethods.XInputGetState(i, out var state) == 0)
+                if (NativeMethods.TryReadXInputState(i, out var state) == 0)
                 {
-                    hasXInput = true;
                     var candidate = new UnifiedPadState
                     {
                         Connected = true,
                         DeviceName = $"Xbox (XInput #{i})",
+                        BackendTag = $"XInput #{i}",
                         Buttons = (NativeMethods.XInputButtons)state.Gamepad.wButtons,
+                        LeftTrigger = state.Gamepad.bLeftTrigger,
+                        RightTrigger = state.Gamepad.bRightTrigger,
                         ThumbLX = state.Gamepad.sThumbLX,
                         ThumbLY = state.Gamepad.sThumbLY
                     };
 
                     bool hasInput =
                         candidate.Buttons != NativeMethods.XInputButtons.None ||
+                        candidate.LeftTrigger > 80 ||
+                        candidate.RightTrigger > 80 ||
                         HasStickDeflection(candidate.ThumbLX, candidate.ThumbLY);
 
                     if (hasInput)
+                    {
+                        _lastActiveXInputTick = Environment.TickCount64;
                         return candidate;
+                    }
 
                     if (!firstConnected.Connected)
                         firstConnected = candidate;
                 }
             }
 
-            // 2. WinMM / DirectInput (DS4 / Switch Pro emulado pelo Sunshine)
+            bool xinputRecentlyActive = _lastActiveXInputTick != 0 &&
+                                        (Environment.TickCount64 - _lastActiveXInputTick) <= 120;
+
+            // 2. Raw Input HID (RIDEV_INPUTSINK — funciona em background mesmo com Overlay oculto no Windows 11!)
+            if (!xinputRecentlyActive && _rawInput.TryGetLatestState(1500, out var rawPad))
+            {
+                var rawCandidate = new UnifiedPadState
+                {
+                    Connected = true,
+                    DeviceName = rawPad.DeviceName,
+                    BackendTag = rawPad.BackendTag,
+                    Buttons = rawPad.Buttons,
+                    LeftTrigger = rawPad.LeftTrigger,
+                    RightTrigger = rawPad.RightTrigger,
+                    ThumbLX = rawPad.ThumbLX,
+                    ThumbLY = rawPad.ThumbLY
+                };
+
+                bool hasInput =
+                    rawCandidate.Buttons != NativeMethods.XInputButtons.None ||
+                    rawCandidate.LeftTrigger > 80 ||
+                    rawCandidate.RightTrigger > 80 ||
+                    HasStickDeflection(rawCandidate.ThumbLX, rawCandidate.ThumbLY);
+
+                if (hasInput)
+                    return rawCandidate;
+
+                if (!firstConnected.Connected)
+                    firstConnected = rawCandidate;
+            }
+
+            // 3. WinMM / DirectInput fallback (quando XInput não teve atividade nos últimos 120ms)
             uint cbSize = (uint)Marshal.SizeOf<NativeMethods.JOYINFOEX>();
             foreach (var (id, caps) in _winMmPads)
             {
-                // Se já lemos um controle XInput ativo, ignora WinMM que não seja Sony/Nintendo
-                // para evitar leitura duplicada (ex.: 8BitDo, Gamesir, Logitech, Redragon).
-                if (hasXInput && caps.wMid != 0x054C && caps.wMid != 0x057E)
+                if (xinputRecentlyActive && caps.wMid != 0x054C && caps.wMid != 0x057E)
                     continue;
 
                 var info = new NativeMethods.JOYINFOEX
@@ -374,7 +483,6 @@ namespace RestPlay.Services
 
                 var mappedButtons = MapWinMmButtons(caps.wMid, info.dwButtons, info.dwPOV);
 
-                // Gate analógico até observar uma leitura próxima ao centro (20000..45535).
                 bool isCentered = info.dwXpos >= 20000 && info.dwXpos <= 45535 &&
                                   info.dwYpos >= 20000 && info.dwYpos <= 45535;
                 if (isCentered)
@@ -399,6 +507,7 @@ namespace RestPlay.Services
                 {
                     Connected = true,
                     DeviceName = label,
+                    BackendTag = $"WinMM #{id}",
                     Buttons = mappedButtons,
                     ThumbLX = lx,
                     ThumbLY = ly
@@ -416,6 +525,113 @@ namespace RestPlay.Services
             }
 
             return firstConnected;
+        }
+
+        internal static NativeMethods.XInputButtons MapHidButtons(
+            ushort vendorId,
+            ushort productId,
+            ushort[] pressedUsages,
+            uint dwPov,
+            out byte lt,
+            out byte rt)
+        {
+            lt = 0;
+            rt = 0;
+            var result = MapWinMmButtons(vendorId, 0, dwPov);
+
+            if (pressedUsages == null || pressedUsages.Length == 0)
+                return result;
+
+            if (vendorId == 0x054C)
+            {
+                // Sony DualShock 4 / DualSense HID (1-based usages)
+                foreach (ushort u in pressedUsages)
+                {
+                    switch (u)
+                    {
+                        case 1: result |= NativeMethods.XInputButtons.X; break;
+                        case 2: result |= NativeMethods.XInputButtons.A; break;
+                        case 3: result |= NativeMethods.XInputButtons.B; break;
+                        case 4: result |= NativeMethods.XInputButtons.Y; break;
+                        case 5: result |= NativeMethods.XInputButtons.LeftShoulder; break;
+                        case 6: result |= NativeMethods.XInputButtons.RightShoulder; break;
+                        case 7: lt = 255; break;
+                        case 8: rt = 255; break;
+                        case 9: result |= NativeMethods.XInputButtons.Back; break;
+                        case 10: result |= NativeMethods.XInputButtons.Start; break;
+                        case 11: result |= NativeMethods.XInputButtons.LeftThumb; break;
+                        case 12: result |= NativeMethods.XInputButtons.RightThumb; break;
+                        case 13: result |= NativeMethods.XInputButtons.Guide; break;
+                    }
+                }
+            }
+            else if (vendorId == 0x057E)
+            {
+                // Nintendo Switch Pro HID
+                foreach (ushort u in pressedUsages)
+                {
+                    switch (u)
+                    {
+                        case 1: result |= NativeMethods.XInputButtons.A; break;
+                        case 2: result |= NativeMethods.XInputButtons.B; break;
+                        case 3: result |= NativeMethods.XInputButtons.X; break;
+                        case 4: result |= NativeMethods.XInputButtons.Y; break;
+                        case 5: result |= NativeMethods.XInputButtons.LeftShoulder; break;
+                        case 6: result |= NativeMethods.XInputButtons.RightShoulder; break;
+                        case 7: lt = 255; break;
+                        case 8: rt = 255; break;
+                        case 9: result |= NativeMethods.XInputButtons.Back; break;
+                        case 10: result |= NativeMethods.XInputButtons.Start; break;
+                        case 11: result |= NativeMethods.XInputButtons.LeftThumb; break;
+                        case 12: result |= NativeMethods.XInputButtons.RightThumb; break;
+                        case 13: result |= NativeMethods.XInputButtons.Guide; break;
+                    }
+                }
+            }
+            else if (vendorId == 0x045E && productId is 0x02E0 or 0x0B13 or 0x0B20 or 0x0B22)
+            {
+                // Xbox Wireless Bluetooth GATT HID (15-button layout)
+                foreach (ushort u in pressedUsages)
+                {
+                    switch (u)
+                    {
+                        case 1: result |= NativeMethods.XInputButtons.A; break;
+                        case 2: result |= NativeMethods.XInputButtons.B; break;
+                        case 4: result |= NativeMethods.XInputButtons.X; break;
+                        case 5: result |= NativeMethods.XInputButtons.Y; break;
+                        case 7: result |= NativeMethods.XInputButtons.LeftShoulder; break;
+                        case 8: result |= NativeMethods.XInputButtons.RightShoulder; break;
+                        case 11: result |= NativeMethods.XInputButtons.Back; break;
+                        case 12: result |= NativeMethods.XInputButtons.Start; break;
+                        case 13: result |= NativeMethods.XInputButtons.Guide; break;
+                        case 14: result |= NativeMethods.XInputButtons.LeftThumb; break;
+                        case 15: result |= NativeMethods.XInputButtons.RightThumb; break;
+                    }
+                }
+            }
+            else
+            {
+                // Generic / XUSB 10-button HID
+                foreach (ushort u in pressedUsages)
+                {
+                    switch (u)
+                    {
+                        case 1: result |= NativeMethods.XInputButtons.A; break;
+                        case 2: result |= NativeMethods.XInputButtons.B; break;
+                        case 3: result |= NativeMethods.XInputButtons.X; break;
+                        case 4: result |= NativeMethods.XInputButtons.Y; break;
+                        case 5: result |= NativeMethods.XInputButtons.LeftShoulder; break;
+                        case 6: result |= NativeMethods.XInputButtons.RightShoulder; break;
+                        case 7: result |= NativeMethods.XInputButtons.Back; break;
+                        case 8: result |= NativeMethods.XInputButtons.Start; break;
+                        case 9: result |= NativeMethods.XInputButtons.LeftThumb; break;
+                        case 10: result |= NativeMethods.XInputButtons.RightThumb; break;
+                        case 11: result |= NativeMethods.XInputButtons.Guide; break;
+                    }
+                }
+            }
+
+            return result;
         }
 
         private void RefreshWinMmDevices()

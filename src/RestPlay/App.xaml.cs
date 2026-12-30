@@ -115,6 +115,7 @@ namespace RestPlay
             {
                 SwapConfirmCancelButtons = _settings.SwapConfirmCancelButtons
             };
+            _gamepad.AttachWindowHandle(hwnd);
             _gamepad.ToggleOverlayRequested += ToggleOverlay;
             _gamepad.QuickPauseRequested += async () => await QuickPauseActiveGameAsync(openOverlayAfterPause: true);
             _gamepad.QuickResumeLastRequested += async () => await QuickResumeLastSlotAsync();

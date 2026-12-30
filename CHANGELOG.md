@@ -4,6 +4,19 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.9.0-beta.6] - 2026-12-29
+
+### Corrigido
+
+- **Controle físico local em segundo plano (Windows 11)**: adiciona leitor **Raw Input HID (`RIDEV_INPUTSINK`)** nativo (`RawInputGamepadReader.cs` via `user32.dll` + `hid.dll`, zero NuGet), fallback para `XInputGetStateEx` (ordinal `#100` para botão Guide/Home) + `xinput9_1_0.dll`, deduplicação por atividade real (`120 ms` — XInput ocioso nunca mais bloqueia o controle físico!), tolerância anti-bounce (`80 ms`) nos combos e suporte a **`LT + RT + ⬇/⬆/➡`**.
+- **Capas da Steam em subpastas SHA-1 & enquadramento**: `GameArtworkResolver.FindSteamCachedCover` agora busca recursivamente em `AllDirectories`, ignora mini-ícones `< 4 KB`, ajusta os cards para proporção **`2:3`** (`164×246` / `112×168` / `36×54`) e enquadra artes horizontais com fundo desfocado + `Stretch.Uniform` sem cortar logos.
+- **Pluralização**: corrige `"sessão(ões)"` para `"1 sessão"` / `"N sessões"` (`Loc.FormatSessions` e `Loc.FormatShortSessionsRemoved`).
+
+### Adicionado
+
+- **Tag anônima `device_id` e `controller` no Sentry**: identifica qual máquina gerou cada evento sem expor nome de usuário nem nome real do PC (hash SHA-256 curto de 8 caracteres).
+- **Polimento visual dark**: fundo mais opaco (`#F8090D14`), `DarkComboBoxStyle` nos filtros do Histórico (fim do fundo branco), campo de busca com ícone `🔍` e placeholder `"Buscar jogo..."`, badge de loja discreto à direita na capa e slots vazios minimalistas.
+
 ## [0.9.0-beta.5] - 2026-12-29
 
 ### Corrigido

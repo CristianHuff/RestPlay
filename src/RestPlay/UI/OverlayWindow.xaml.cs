@@ -250,6 +250,7 @@ namespace RestPlay.UI
                 "Enjoying RestPlay? Leaving a ⭐ star on GitHub helps other gamers discover it — and if you'd like to help cover development costs, you can buy me a coffee.");
             StarGitHubButton.Content = Loc.Pick("⭐ Deixar Estrela no GitHub", "⭐ Star on GitHub");
             BuyCoffeeButton.Content = Loc.Pick("☕ Buy Me a Coffee", "☕ Buy Me a Coffee");
+            SearchPlaceholderText.Text = Loc.Pick("Buscar jogo...", "Search game...");
 
             UpdateSortButtonText();
             UpdateViewModeButtonText();
@@ -822,11 +823,43 @@ namespace RestPlay.UI
 
                 if (slot == null)
                 {
-                    string emptyText = compactUnlimitedEmpty
-                        ? Loc.Format("Modo sem limite (∞) — Toque aqui ou use {0} no jogo para salvar no Slot {1}", "Unlimited mode (∞) — Click here or hold {0} in-game to save in Slot {1}", _currentPrompts.FastPauseCombo, slotNumber)
+                    string emptyLabel = compactUnlimitedEmpty
+                        ? Loc.Pick("Novo slot livre", "New slot available")
                         : (_manager.LastActiveGameWindow != null
-                            ? Loc.Format("Toque aqui ou {0} p/ pausar\nNo jogo: segure {1}", "Click here or {0} to pause\nIn-game: hold {1}", _currentPrompts.Pause, _currentPrompts.FastPauseCombo)
-                            : Loc.Format("Slot disponível\nNo jogo: segure {0}", "Available slot\nIn-game: hold {0}", _currentPrompts.FastPauseCombo));
+                            ? Loc.Pick("Toque p/ pausar jogo atual", "Click to pause active game")
+                            : Loc.Pick("Disponível", "Available"));
+
+                    var emptyStack = new StackPanel
+                    {
+                        VerticalAlignment = VerticalAlignment.Center,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    };
+                    emptyStack.Children.Add(new TextBlock
+                    {
+                        Text = emptyLabel,
+                        TextAlignment = TextAlignment.Center,
+                        Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                        FontSize = _isCompactLayout ? 11.5 : 12.5,
+                        FontWeight = FontWeights.SemiBold,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    });
+                    emptyStack.Children.Add(new Border
+                    {
+                        Margin = new Thickness(0, 6, 0, 0),
+                        Padding = new Thickness(8, 2, 8, 2),
+                        CornerRadius = new CornerRadius(5),
+                        Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                        BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                        BorderThickness = new Thickness(1),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Child = new TextBlock
+                        {
+                            Text = _currentPrompts.FastPauseCombo,
+                            FontSize = 10.5,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248))
+                        }
+                    });
 
                     content.Children.Add(new Border
                     {
@@ -835,15 +868,7 @@ namespace RestPlay.UI
                         Background = new SolidColorBrush(Color.FromRgb(15, 20, 27)),
                         BorderBrush = new SolidColorBrush(Color.FromRgb(38, 46, 58)),
                         BorderThickness = new Thickness(1),
-                        Child = new TextBlock
-                        {
-                            Text = emptyText,
-                            TextAlignment = TextAlignment.Center,
-                            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-                            FontSize = _isCompactLayout ? 11.5 : 12,
-                            VerticalAlignment = VerticalAlignment.Center,
-                            HorizontalAlignment = HorizontalAlignment.Center
-                        }
+                        Child = emptyStack
                     });
                 }
                 else
@@ -1091,10 +1116,10 @@ namespace RestPlay.UI
                 return;
             }
 
-            double cardW = isCompactMode ? (_isCompactLayout ? 98 : 118) : (_isCompactLayout ? 144 : 174);
-            double cardH = isCompactMode ? (_isCompactLayout ? 134 : 160) : (_isCompactLayout ? 194 : 234);
+            double cardW = isCompactMode ? (_isCompactLayout ? 94 : 112) : (_isCompactLayout ? 136 : 164);
+            double cardH = isCompactMode ? (_isCompactLayout ? 141 : 168) : (_isCompactLayout ? 204 : 246);
             double cardMargin = isCompactMode ? (_isCompactLayout ? 8 : 10) : (_isCompactLayout ? 10 : 12);
-            int decodeW = isCompactMode ? 180 : 260;
+            int decodeW = isCompactMode ? 200 : 300;
 
             for (int i = 0; i < _filteredGames.Count; i++)
             {
@@ -1131,13 +1156,7 @@ namespace RestPlay.UI
                 var coverBmp = LoadImageCached(game.CoverImagePath, decodeW);
                 if (coverBmp != null)
                 {
-                    innerGrid.Children.Add(new Image
-                    {
-                        Source = coverBmp,
-                        Stretch = Stretch.UniformToFill,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    });
+                    innerGrid.Children.Add(CreateSmartFramedCoverVisual(coverBmp));
                 }
                 else
                 {
@@ -1193,9 +1212,10 @@ namespace RestPlay.UI
                 };
                 var storePill = new Border
                 {
-                    Background = new SolidColorBrush(Color.FromArgb(215, 13, 17, 23)),
-                    CornerRadius = new CornerRadius(5),
-                    Padding = new Thickness(5, 2, 5, 2),
+                    Background = new SolidColorBrush(Color.FromArgb(204, 13, 17, 23)),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(5, 1.5, 5, 1.5),
+                    HorizontalAlignment = HorizontalAlignment.Right,
                     Child = new TextBlock
                     {
                         Text = game.StoreBadge,
@@ -1204,6 +1224,7 @@ namespace RestPlay.UI
                         Foreground = GetStoreColor(game.Store)
                     }
                 };
+                DockPanel.SetDock(storePill, Dock.Right);
                 topRow.Children.Add(storePill);
 
                 var pausedSlot = FindPausedSlotForGame(game);
@@ -1308,20 +1329,20 @@ namespace RestPlay.UI
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // Miniatura / ícone
+            // Miniatura / ícone (proporção 2:3)
             var thumb = new Border
             {
-                Width = 38,
-                Height = 50,
+                Width = 36,
+                Height = 54,
                 CornerRadius = new CornerRadius(5),
                 Background = new SolidColorBrush(Color.FromRgb(15, 20, 27)),
                 ClipToBounds = true,
                 HorizontalAlignment = HorizontalAlignment.Left
             };
-            var coverBmp = LoadImageCached(game.CoverImagePath, 96);
+            var coverBmp = LoadImageCached(game.CoverImagePath, 120);
             if (coverBmp != null)
             {
-                thumb.Child = new Image { Source = coverBmp, Stretch = Stretch.UniformToFill };
+                thumb.Child = CreateSmartFramedCoverVisual(coverBmp);
             }
             else
             {
@@ -1431,7 +1452,7 @@ namespace RestPlay.UI
             timeStack.Children.Add(new TextBlock
             {
                 Text = game.SessionCount > 0
-                    ? Loc.Format("{0} sessão(ões)", "{0} session(s)", game.SessionCount)
+                    ? Loc.FormatSessions(game.SessionCount)
                     : Loc.Pick("Sem sessões", "No sessions"),
                 FontSize = 10,
                 Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184))
@@ -1526,6 +1547,39 @@ namespace RestPlay.UI
             "emuladores" => new SolidColorBrush(Color.FromRgb(244, 114, 182)),
             _ => new SolidColorBrush(Color.FromRgb(148, 163, 184))
         };
+
+        private static UIElement CreateSmartFramedCoverVisual(BitmapImage bmp)
+        {
+            double aspect = bmp.PixelHeight > 0 ? (double)bmp.PixelWidth / bmp.PixelHeight : 0.67;
+            if (aspect > 0.85)
+            {
+                // Arte horizontal ou quadrada: fundo desfocado + capa frontal inteira sem cortar logo.
+                var container = new Grid();
+                container.Children.Add(new Image
+                {
+                    Source = bmp,
+                    Stretch = Stretch.UniformToFill,
+                    Opacity = 0.34,
+                    Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 14 }
+                });
+                container.Children.Add(new Image
+                {
+                    Source = bmp,
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                return container;
+            }
+
+            return new Image
+            {
+                Source = bmp,
+                Stretch = Stretch.UniformToFill,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
 
         private static BitmapImage? LoadImageCached(string path, int decodeWidth)
         {
@@ -3196,7 +3250,7 @@ namespace RestPlay.UI
                 _selectedHistoryIndex = Math.Max(0, _historySessions.Count - 1);
 
             long totalSeconds = _historySessions.Sum(s => s.ActiveSeconds);
-            HistorySummaryText.Text = $"{_historySessions.Count} sessão(ões) • Total: {PlaySessionRecord.FormatDuration(totalSeconds)}";
+            HistorySummaryText.Text = $"{Loc.FormatSessions(_historySessions.Count)} • Total: {PlaySessionRecord.FormatDuration(totalSeconds)}";
 
             HistoryListPanel.Children.Clear();
             _historyRowBorders.Clear();
@@ -3444,8 +3498,8 @@ namespace RestPlay.UI
         {
             int removed = _playtime.DeleteShortTestSessions(300);
             HistoryStatusText.Text = removed > 0
-                ? $"{removed} sessão(ões) curta(s) (< 5 min) removida(s)."
-                : "Nenhuma sessão de teste (< 5 min) encontrada.";
+                ? Loc.FormatShortSessionsRemoved(removed)
+                : Loc.Pick("Nenhuma sessão de teste (< 5 min) encontrada.", "No short test sessions (< 5 min) found.");
             PopulateHistoryCombos();
             RenderHistoryList();
         }
@@ -3584,7 +3638,12 @@ namespace RestPlay.UI
             }
         }
 
-        private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => ApplyLibraryFilter();
+        private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (SearchPlaceholderText != null)
+                SearchPlaceholderText.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            ApplyLibraryFilter();
+        }
 
         private void OnRescanLibraryClick(object sender, RoutedEventArgs e)
         {

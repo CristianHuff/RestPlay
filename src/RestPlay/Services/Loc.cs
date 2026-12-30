@@ -49,6 +49,16 @@ namespace RestPlay.Services
             return string.Format(CultureInfo.InvariantCulture, IsPtBr ? ptTemplate : enTemplate, args);
         }
 
+        public static string FormatSessions(int count) =>
+            count == 1
+                ? Pick("1 sessão", "1 session")
+                : Format("{0} sessões", "{0} sessions", count);
+
+        public static string FormatShortSessionsRemoved(int count) =>
+            count == 1
+                ? Pick("1 sessão curta (< 5 min) removida.", "1 short session (< 5 min) removed.")
+                : Format("{0} sessões curtas (< 5 min) removidas.", "{0} short sessions (< 5 min) removed.", count);
+
         public static string TranslateArtworkSource(string source)
         {
             if (string.IsNullOrWhiteSpace(source))
