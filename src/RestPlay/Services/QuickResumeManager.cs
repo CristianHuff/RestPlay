@@ -38,6 +38,8 @@ namespace RestPlay.Services
         private readonly List<SuspendedSlot> _slots = new List<SuspendedSlot>();
         private readonly HashSet<string> _ignoredProcessNames;
         private readonly List<string> _knownGameDirectories = new List<string>();
+        private readonly HashSet<string> _knownGameExecutables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _knownXboxDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly System.Threading.SemaphoreSlim _operationGate = new System.Threading.SemaphoreSlim(1, 1);
         private IntPtr _overlayWindowHandle = IntPtr.Zero;
         private IntPtr _shutdownBlockHandle = IntPtr.Zero;
@@ -83,18 +85,80 @@ namespace RestPlay.Services
             lock (_knownGameDirectories)
             {
                 _knownGameDirectories.Clear();
+                _knownGameExecutables.Clear();
+                _knownXboxDirectories.Clear();
                 foreach (var game in games)
                 {
+                    // Utilitários (ex.: Wallpaper Engine, Lossless Scaling, DSX) só são tratados como jogo se fixados manualmente.
+                    if (game.IsUtility && !game.IsPinned)
+                        continue;
+
+                    if (!string.IsNullOrWhiteSpace(game.ExecutablePath))
+                        _knownGameExecutables.Add(game.ExecutablePath);
+
+                    string dir = string.Empty;
                     if (!string.IsNullOrWhiteSpace(game.InstallLocation))
-                        _knownGameDirectories.Add(game.InstallLocation.TrimEnd('\\'));
+                        dir = game.InstallLocation.TrimEnd('\\');
                     else if (!string.IsNullOrWhiteSpace(game.ExecutablePath))
+                        dir = (Path.GetDirectoryName(game.ExecutablePath) ?? string.Empty).TrimEnd('\\');
+
+                    if (!string.IsNullOrWhiteSpace(dir) &&
+                        !dir.EndsWith(@"\WindowsApps", StringComparison.OrdinalIgnoreCase) &&
+                        dir.Length > 3)
                     {
-                        string? dir = Path.GetDirectoryName(game.ExecutablePath);
-                        if (!string.IsNullOrWhiteSpace(dir))
-                            _knownGameDirectories.Add(dir.TrimEnd('\\'));
+                        _knownGameDirectories.Add(dir);
+                        if (string.Equals(game.Store, "Xbox", StringComparison.OrdinalIgnoreCase))
+                            _knownXboxDirectories.Add(dir);
                     }
                 }
             }
+        }
+
+        private static readonly string[] BlockedProcessPrefixes =
+        {
+            "WhatsApp.", "Microsoft.Notes", "MicrosoftEdge", "msedgewebview",
+            "SystemSettings", "ApplicationFrameHost", "WinStore", "TextInputHost",
+            "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost",
+            "LockApp", "Widget", "GameBar", "PhoneExperienceHost", "SecurityHealth"
+        };
+
+        private static readonly string[] BlockedWindowsAppsPackageTerms =
+        {
+            "5319275A.WhatsApp", "Microsoft.Windows", "Microsoft.Todos",
+            "Microsoft.Outlook", "Microsoft.Teams", "Microsoft.Paint",
+            "Microsoft.ScreenSketch", "Microsoft.Zune", "SpotifyAB",
+            "OpenAI.", "Netflix.", "AppleInc.", "Disney.", "AmazonVideo."
+        };
+
+        public bool IsBlockedDesktopProcess(string? processName, string? exePath)
+        {
+            if (string.IsNullOrWhiteSpace(processName))
+                return true;
+
+            if (_ignoredProcessNames.Contains(processName))
+                return true;
+
+            if (BlockedProcessPrefixes.Any(p => processName.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+                return true;
+
+            if (!string.IsNullOrWhiteSpace(exePath) &&
+                exePath.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase))
+            {
+                bool isKnownGame = false;
+                lock (_knownGameDirectories)
+                {
+                    if (_knownGameExecutables.Contains(exePath) ||
+                        _knownGameDirectories.Any(d => exePath.StartsWith(d + "\\", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        isKnownGame = true;
+                    }
+                }
+
+                if (!isKnownGame && BlockedWindowsAppsPackageTerms.Any(t => exePath.Contains(t, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+
+            return false;
         }
 
         public TrackedWindowInfo? TrackForegroundWindow()
@@ -131,6 +195,7 @@ namespace RestPlay.Services
                     LastActiveGameWindow.ProcessId > 0 &&
                     LastActiveGameWindow.ProcessId != Environment.ProcessId &&
                     !IsProcessPaused(LastActiveGameWindow.ProcessId) &&
+                    !IsBlockedDesktopProcess(LastActiveGameWindow.ProcessName, LastActiveGameWindow.ExecutablePath) &&
                     NativeMethods.IsWindow(LastActiveGameWindow.WindowHandle) &&
                     IsProcessAlive(LastActiveGameWindow.ProcessId, LastActiveGameWindow.ProcessName);
 
@@ -191,25 +256,10 @@ namespace RestPlay.Services
 
         public GameConfidence ClassifyWindowConfidence(TrackedWindowInfo? info)
         {
-            if (info == null || string.IsNullOrWhiteSpace(info.ProcessName))
-                return GameConfidence.Blocked;
-
-            if (_ignoredProcessNames.Contains(info.ProcessName))
+            if (info == null || IsBlockedDesktopProcess(info.ProcessName, info.ExecutablePath))
                 return GameConfidence.Blocked;
 
             if (IsLikelyGameProcess(info))
-                return GameConfidence.Confirmed;
-
-            if (!string.IsNullOrWhiteSpace(info.ExecutablePath) &&
-                StoreGameScanner.TryClassifyEmulatorExecutable(info.ExecutablePath, out _))
-            {
-                return GameConfidence.Confirmed;
-            }
-
-            if (StoreGameScanner.TryClassifyEmulatorExecutable(info.ProcessName + ".exe", out _))
-                return GameConfidence.Confirmed;
-
-            if (IsFullscreenWithGraphicsEngine(info))
                 return GameConfidence.Confirmed;
 
             return GameConfidence.Unconfirmed;
@@ -313,7 +363,7 @@ namespace RestPlay.Services
                 return null;
             }
 
-            if (_ignoredProcessNames.Contains(processName))
+            if (IsBlockedDesktopProcess(processName, exePath))
                 return null;
 
             string title = NativeMethods.GetWindowTitle(hwnd);
@@ -752,15 +802,27 @@ namespace RestPlay.Services
             {
                 lock (_knownGameDirectories)
                 {
+                    if (_knownGameExecutables.Contains(info.ExecutablePath))
+                        return true;
+
                     if (_knownGameDirectories.Any(dir =>
-                        info.ExecutablePath.StartsWith(dir, StringComparison.OrdinalIgnoreCase)))
+                        info.ExecutablePath.StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase)))
                     {
                         return true;
                     }
                 }
+
+                if (StoreGameScanner.TryClassifyEmulatorExecutable(info.ExecutablePath, out _))
+                    return true;
             }
 
-            return !string.Equals(info.StoreName, "PC", StringComparison.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(info.ProcessName) &&
+                StoreGameScanner.TryClassifyEmulatorExecutable(info.ProcessName + ".exe", out _))
+            {
+                return true;
+            }
+
+            return false;
         }
 
         private bool ResumeSlotInternal(SuspendedSlot slot, out string errorMsg)
@@ -863,7 +925,12 @@ namespace RestPlay.Services
             string lower = exePath.ToLowerInvariant();
             if (lower.Contains("\\steamapps\\")) return "Steam";
             if (lower.Contains("\\epic games\\")) return "Epic";
-            if (lower.Contains("\\xboxgames\\") || lower.Contains("\\windowsapps\\")) return "Xbox";
+            if (lower.Contains("\\xboxgames\\")) return "Xbox";
+            lock (_knownGameDirectories)
+            {
+                if (_knownXboxDirectories.Any(d => exePath.StartsWith(d + "\\", StringComparison.OrdinalIgnoreCase)))
+                    return "Xbox";
+            }
             if (lower.Contains("\\gog galaxy\\") || lower.Contains("\\gog games\\")) return "GOG";
             if (lower.Contains("\\ubisoft\\")) return "Ubisoft";
             if (lower.Contains("\\ea games\\") || lower.Contains("\\origin games\\")) return "EA";

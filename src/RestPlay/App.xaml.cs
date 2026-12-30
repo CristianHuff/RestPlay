@@ -121,7 +121,7 @@ namespace RestPlay
             _gamepad.QuickResumeLastRequested += async () => await QuickResumeLastSlotAsync();
             _gamepad.NavigateDirection += dir => _overlay.HandleGamepadDirection(dir);
             _gamepad.ActionA += () => _overlay.HandleGamepadA();
-            _gamepad.ActionB += HideOverlay;
+            _gamepad.ActionB += () => _overlay.HandleGamepadB();
             _gamepad.ActionX += () => _overlay.HandleGamepadX();
             _gamepad.ActionY += () => _overlay.HandleGamepadY();
             _gamepad.PrevTab += () => _overlay.HandleGamepadTab(-1);

@@ -35,13 +35,29 @@ namespace RestPlay.UI
         private readonly List<Border> _libraryCardBorders = new List<Border>();
         private bool _initializingOptions = true;
 
+        private enum DashboardZone
+        {
+            TopBar,
+            Slots,
+            LibraryToolbar,
+            LibraryItems
+        }
+
         private List<(string Key, string Label)> _storeTabs = new List<(string Key, string Label)>();
         private string _selectedTabKey = "Todos";
         private bool _focusInSlots = true;
+        private DashboardZone _dashZone = DashboardZone.Slots;
+        private int _topBarIndex;
+        private int _toolbarIndex;
         private int _selectedSlotIndex;
         private int _selectedGameIndex;
         private readonly List<int> _renderedSlotNumbers = new List<int>();
         private readonly List<Border> _renderedSlotBorders = new List<Border>();
+        private readonly Dictionary<FrameworkElement, (Brush? Brush, Thickness Thickness)> _savedBorders =
+            new Dictionary<FrameworkElement, (Brush? Brush, Thickness Thickness)>();
+        private readonly Stack<(DashboardZone Zone, int TopIdx, int SlotIdx, int ToolIdx, int GameIdx)> _focusReturnStack =
+            new Stack<(DashboardZone, int, int, int, int)>();
+        private FrameworkElement? _focusedModalControl;
 
         // Responsividade e dispositivo
         private bool _isCompactLayout;
@@ -670,7 +686,8 @@ namespace RestPlay.UI
         public void UpdateLiveActiveGameHeader()
         {
             var active = _manager.LastActiveGameWindow;
-            if (active != null)
+            var confidence = _manager.ClassifyWindowConfidence(active);
+            if (active != null && confidence == GameConfidence.Confirmed)
             {
                 var (sessionSec, totalSec) = _playtime.GetCurrentLiveSessionInfo(active.ProcessId);
                 if (sessionSec > 0)
@@ -682,12 +699,25 @@ namespace RestPlay.UI
                 {
                     ActiveGameText.Text = $"Em execução: {active.WindowTitle}  ({active.StoreName} • PID {active.ProcessId})";
                 }
+                ActiveGameText.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+                PauseActiveButton.IsEnabled = true;
+                PinActiveButton.IsEnabled = !string.IsNullOrWhiteSpace(active.ExecutablePath);
+            }
+            else if (active != null && confidence == GameConfidence.Unconfirmed)
+            {
+                ActiveGameText.Text = Loc.Format(
+                    "Janela fora da biblioteca: {0} ({1}.exe • pede confirmação p/ pausar)",
+                    "Window outside library: {0} ({1}.exe • asks confirmation to pause)",
+                    active.WindowTitle,
+                    active.ProcessName);
+                ActiveGameText.Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36));
                 PauseActiveButton.IsEnabled = true;
                 PinActiveButton.IsEnabled = !string.IsNullOrWhiteSpace(active.ExecutablePath);
             }
             else
             {
-                ActiveGameText.Text = "Nenhum jogo em execução detectado no momento";
+                ActiveGameText.Text = Loc.Pick("Nenhum jogo em execução detectado no momento", "No running game detected right now");
+                ActiveGameText.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
                 PauseActiveButton.IsEnabled = false;
                 PinActiveButton.IsEnabled = false;
             }
@@ -825,7 +855,7 @@ namespace RestPlay.UI
                 {
                     string emptyLabel = compactUnlimitedEmpty
                         ? Loc.Pick("Novo slot livre", "New slot available")
-                        : (_manager.LastActiveGameWindow != null
+                        : (_manager.GetConfirmedActiveGame() != null
                             ? Loc.Pick("Toque p/ pausar jogo atual", "Click to pause active game")
                             : Loc.Pick("Disponível", "Available"));
 
@@ -1606,6 +1636,7 @@ namespace RestPlay.UI
         private void OpenSlotConfirmModal(SuspendedSlot slot)
         {
             HideHelpPopover();
+            PushDashboardFocus();
             _pendingConfirmSlot = slot;
             _isSlotConfirmOpen = true;
 
@@ -1657,6 +1688,7 @@ namespace RestPlay.UI
                 : $"▶ {_currentPrompts.Confirm} {Loc.Pick("Retomar jogo", "Resume game")}";
             SlotConfirmCancelButton.Content = $"{_currentPrompts.Cancel} {Loc.Pick("Cancelar", "Cancel")}";
             SlotConfirmModal.Visibility = Visibility.Visible;
+            Dispatcher.BeginInvoke(() => SetModalFocusedControl(SlotConfirmPrimaryButton), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         private void CloseSlotConfirmModal()
@@ -1666,6 +1698,7 @@ namespace RestPlay.UI
             _canSwapInSlotConfirm = false;
             _pendingSwapTargetHwnd = IntPtr.Zero;
             SlotConfirmModal.Visibility = Visibility.Collapsed;
+            PopDashboardFocus();
         }
 
         private async System.Threading.Tasks.Task ExecuteConfirmedSlotResumeAsync(
@@ -1823,6 +1856,7 @@ namespace RestPlay.UI
         // ==============================
         public void OpenGameDetailsModal(InstalledGame game)
         {
+            PushDashboardFocus();
             _isSettingsOpen = false;
             _isHistoryOpen = false;
             _isAboutOpen = false;
@@ -1838,6 +1872,7 @@ namespace RestPlay.UI
 
             RenderGameDetailsContent();
             GameDetailsModal.Visibility = Visibility.Visible;
+            Dispatcher.BeginInvoke(() => SetModalFocusedControl(DetailPlayButton), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         private void CloseGameDetailsModal()
@@ -1847,6 +1882,7 @@ namespace RestPlay.UI
             _editingDetailSessionId = null;
             GameDetailsModal.Visibility = Visibility.Collapsed;
             RefreshAll();
+            PopDashboardFocus();
         }
 
         private void RenderGameDetailsContent()
@@ -2310,6 +2346,405 @@ namespace RestPlay.UI
         // ==============================
         // Navegação pelo controle
         // ==============================
+        public void HandleGamepadB()
+        {
+            if (_focusedModalControl is ComboBox openCombo && openCombo.IsDropDownOpen)
+            {
+                openCombo.IsDropDownOpen = false;
+                return;
+            }
+
+            if (Keyboard.FocusedElement is TextBox)
+            {
+                Keyboard.ClearFocus();
+                Focus();
+                return;
+            }
+
+            HideOverlay();
+        }
+
+        private List<FrameworkElement> GetTopBarFocusableButtons()
+        {
+            var list = new List<FrameworkElement>();
+            FrameworkElement[] candidates =
+            {
+                VersionBadgeButton,
+                PrivilegeBadgeButton,
+                ProfileCycleButton,
+                PauseActiveButton,
+                HistoryButton,
+                SettingsButton,
+                AboutButton,
+                HibernateButton,
+                CloseOverlayButton
+            };
+            foreach (var el in candidates)
+            {
+                if (el == PrivilegeBadgeButton && _hasDebugPrivilege)
+                    continue;
+                if (el.Visibility == Visibility.Visible && el.IsEnabled)
+                    list.Add(el);
+            }
+            return list;
+        }
+
+        private List<FrameworkElement> GetLibraryToolbarFocusableElements()
+        {
+            var list = new List<FrameworkElement>();
+            foreach (UIElement child in StoreTabsPanel.Children)
+            {
+                if (child is Button btn && btn.Visibility == Visibility.Visible && btn.IsEnabled)
+                    list.Add(btn);
+            }
+            if (SearchBoxBorder.Visibility == Visibility.Visible)
+                list.Add(SearchBoxBorder);
+            if (ViewModeButton.Visibility == Visibility.Visible && ViewModeButton.IsEnabled)
+                list.Add(ViewModeButton);
+            if (SortModeButton.Visibility == Visibility.Visible && SortModeButton.IsEnabled)
+                list.Add(SortModeButton);
+            if (RescanLibraryButton.Visibility == Visibility.Visible && RescanLibraryButton.IsEnabled)
+                list.Add(RescanLibraryButton);
+            return list;
+        }
+
+        private void ApplyFocusGlow(FrameworkElement? element, bool focused)
+        {
+            if (element == null)
+                return;
+
+            if (focused)
+            {
+                if (element is Control ctrl)
+                {
+                    if (!_savedBorders.ContainsKey(element))
+                        _savedBorders[element] = (ctrl.BorderBrush, ctrl.BorderThickness);
+                    ctrl.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+                    ctrl.BorderThickness = new Thickness(Math.Max(2, ctrl.BorderThickness.Left));
+                }
+                else if (element is Border bd)
+                {
+                    if (!_savedBorders.ContainsKey(element))
+                        _savedBorders[element] = (bd.BorderBrush, bd.BorderThickness);
+                    bd.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+                    bd.BorderThickness = new Thickness(2.5);
+                }
+
+                element.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = Color.FromRgb(56, 189, 248),
+                    BlurRadius = 16,
+                    ShadowDepth = 0,
+                    Opacity = 0.72
+                };
+                element.BringIntoView();
+            }
+            else
+            {
+                if (_savedBorders.TryGetValue(element, out var orig))
+                {
+                    if (element is Control ctrl)
+                    {
+                        ctrl.BorderBrush = orig.Brush;
+                        ctrl.BorderThickness = orig.Thickness;
+                    }
+                    else if (element is Border bd)
+                    {
+                        bd.BorderBrush = orig.Brush;
+                        bd.BorderThickness = orig.Thickness;
+                    }
+                    _savedBorders.Remove(element);
+                }
+                element.Effect = null;
+            }
+        }
+
+        private void ClearAllDashboardGlows()
+        {
+            foreach (var el in _savedBorders.Keys.ToList())
+                ApplyFocusGlow(el, false);
+        }
+
+        private void RefreshDashboardZoneHighlights()
+        {
+            ClearAllDashboardGlows();
+            _focusInSlots = _dashZone == DashboardZone.Slots;
+
+            if (_dashZone == DashboardZone.TopBar)
+            {
+                var top = GetTopBarFocusableButtons();
+                if (top.Count > 0)
+                {
+                    _topBarIndex = Math.Clamp(_topBarIndex, 0, top.Count - 1);
+                    ApplyFocusGlow(top[_topBarIndex], true);
+                }
+            }
+            else if (_dashZone == DashboardZone.LibraryToolbar)
+            {
+                var tool = GetLibraryToolbarFocusableElements();
+                if (tool.Count > 0)
+                {
+                    _toolbarIndex = Math.Clamp(_toolbarIndex, 0, tool.Count - 1);
+                    ApplyFocusGlow(tool[_toolbarIndex], true);
+                }
+            }
+        }
+
+        private FrameworkElement? GetActiveModalRoot()
+        {
+            if (_isSlotConfirmOpen) return SlotConfirmCardBorder;
+            if (_isGameDetailsOpen) return GameDetailsCardBorder;
+            if (_isSettingsOpen) return SettingsCardBorder;
+            if (_isHistoryOpen) return HistoryCardBorder;
+            if (_isAboutOpen) return AboutCardBorder;
+            return null;
+        }
+
+        private static List<FrameworkElement> CollectInteractiveControls(DependencyObject root)
+        {
+            var result = new List<FrameworkElement>();
+            (root as UIElement)?.UpdateLayout();
+            WalkControls(root, result);
+            return result;
+        }
+
+        private static void WalkControls(DependencyObject node, List<FrameworkElement> result)
+        {
+            if (node is UIElement u && u.Visibility != Visibility.Visible)
+                return;
+
+            int count = VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(node, i);
+                if (child is UIElement el && (el.Visibility != Visibility.Visible || !el.IsEnabled))
+                    continue;
+
+                if (child is Button btn)
+                {
+                    if (!string.Equals(btn.Content as string, "ⓘ", StringComparison.Ordinal))
+                        result.Add(btn);
+                    continue;
+                }
+                if (child is CheckBox cb)
+                {
+                    result.Add(cb);
+                    continue;
+                }
+                if (child is ComboBox combo)
+                {
+                    result.Add(combo);
+                    continue;
+                }
+                if (child is TextBox tb)
+                {
+                    result.Add(tb);
+                    continue;
+                }
+
+                WalkControls(child, result);
+            }
+        }
+
+        private void SetModalFocusedControl(FrameworkElement? target)
+        {
+            if (_focusedModalControl != null && _focusedModalControl != target)
+                ApplyFocusGlow(_focusedModalControl, false);
+
+            _focusedModalControl = target;
+            if (target == null)
+                return;
+
+            ApplyFocusGlow(target, true);
+
+            if (_isSettingsOpen)
+            {
+                string? helpTag = target.Tag as string;
+                if (string.IsNullOrWhiteSpace(helpTag) && target.Parent is FrameworkElement parentFe)
+                    helpTag = parentFe.Tag as string;
+
+                if (!string.IsNullOrWhiteSpace(helpTag) && helpTag.Contains('|'))
+                    ShowHelpPopover(target, helpTag, pin: false);
+                else
+                    HideHelpPopover();
+            }
+        }
+
+        private void MoveModalFocus(GamepadDirection dir)
+        {
+            var root = GetActiveModalRoot();
+            if (root == null)
+                return;
+
+            if (_focusedModalControl is ComboBox openCombo && openCombo.IsDropDownOpen)
+            {
+                if (dir == GamepadDirection.Up && openCombo.SelectedIndex > 0)
+                    openCombo.SelectedIndex--;
+                else if (dir == GamepadDirection.Down && openCombo.SelectedIndex < openCombo.Items.Count - 1)
+                    openCombo.SelectedIndex++;
+                return;
+            }
+
+            var items = CollectInteractiveControls(root);
+            if (items.Count == 0)
+                return;
+
+            if (_focusedModalControl == null || !items.Contains(_focusedModalControl))
+            {
+                SetModalFocusedControl(items[0]);
+                return;
+            }
+
+            int idx = items.IndexOf(_focusedModalControl);
+            Point curPos = _focusedModalControl.TranslatePoint(
+                new Point(_focusedModalControl.ActualWidth / 2.0, _focusedModalControl.ActualHeight / 2.0), root);
+            double curTop = _focusedModalControl.TranslatePoint(new Point(0, 0), root).Y;
+            double curBottom = curTop + _focusedModalControl.ActualHeight;
+
+            FrameworkElement? best = null;
+            double bestScore = double.MaxValue;
+
+            if (dir is GamepadDirection.Left or GamepadDirection.Right)
+            {
+                double band = Math.Max(26, _focusedModalControl.ActualHeight * 0.75);
+                foreach (var cand in items)
+                {
+                    if (cand == _focusedModalControl) continue;
+                    Point cp = cand.TranslatePoint(new Point(cand.ActualWidth / 2.0, cand.ActualHeight / 2.0), root);
+                    if (Math.Abs(cp.Y - curPos.Y) > band) continue;
+                    if (dir == GamepadDirection.Left && cp.X >= curPos.X - 4) continue;
+                    if (dir == GamepadDirection.Right && cp.X <= curPos.X + 4) continue;
+                    double dx = Math.Abs(cp.X - curPos.X);
+                    if (dx < bestScore)
+                    {
+                        bestScore = dx;
+                        best = cand;
+                    }
+                }
+                if (best == null)
+                {
+                    int next = dir == GamepadDirection.Left ? Math.Max(0, idx - 1) : Math.Min(items.Count - 1, idx + 1);
+                    best = items[next];
+                }
+            }
+            else
+            {
+                foreach (var cand in items)
+                {
+                    if (cand == _focusedModalControl) continue;
+                    Point cp = cand.TranslatePoint(new Point(cand.ActualWidth / 2.0, cand.ActualHeight / 2.0), root);
+                    if (dir == GamepadDirection.Up && cp.Y >= curTop + 2) continue;
+                    if (dir == GamepadDirection.Down && cp.Y <= curBottom - 2) continue;
+                    double dy = Math.Abs(cp.Y - curPos.Y);
+                    double dx = Math.Abs(cp.X - curPos.X);
+                    double score = (dy * 2.2) + (dx * 0.45);
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        best = cand;
+                    }
+                }
+                if (best == null)
+                {
+                    int next = dir == GamepadDirection.Up ? Math.Max(0, idx - 1) : Math.Min(items.Count - 1, idx + 1);
+                    best = items[next];
+                }
+            }
+
+            SetModalFocusedControl(best);
+        }
+
+        private void ActivateModalFocusedControl()
+        {
+            var root = GetActiveModalRoot();
+            if (root == null)
+                return;
+
+            var items = CollectInteractiveControls(root);
+            if (items.Count == 0)
+                return;
+
+            if (_focusedModalControl == null || !items.Contains(_focusedModalControl))
+            {
+                SetModalFocusedControl(items[0]);
+                return;
+            }
+
+            if (_focusedModalControl is ComboBox combo)
+            {
+                combo.IsDropDownOpen = !combo.IsDropDownOpen;
+                return;
+            }
+
+            if (_focusedModalControl is CheckBox cb)
+            {
+                cb.IsChecked = !(cb.IsChecked == true);
+                return;
+            }
+
+            if (_focusedModalControl is TextBox tb)
+            {
+                tb.Focus();
+                Keyboard.Focus(tb);
+                tb.CaretIndex = tb.Text.Length;
+                return;
+            }
+
+            if (_focusedModalControl is Button btn)
+            {
+                int prevIdx = items.IndexOf(btn);
+                Panel? parentPanel = btn.Parent as Panel;
+                btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+                if (GetActiveModalRoot() == root)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        var rebuilt = CollectInteractiveControls(root);
+                        if (rebuilt.Count == 0) return;
+                        if (parentPanel != null && parentPanel.Children.Count > 0)
+                        {
+                            var samePanelBtns = rebuilt.Where(r => r.Parent == parentPanel).ToList();
+                            if (samePanelBtns.Count > 0)
+                            {
+                                SetModalFocusedControl(samePanelBtns[0]);
+                                return;
+                            }
+                        }
+                        SetModalFocusedControl(rebuilt[Math.Clamp(prevIdx, 0, rebuilt.Count - 1)]);
+                    }, System.Windows.Threading.DispatcherPriority.Loaded);
+                }
+            }
+        }
+
+        private void PushDashboardFocus()
+        {
+            _focusReturnStack.Push((_dashZone, _topBarIndex, _selectedSlotIndex, _toolbarIndex, _selectedGameIndex));
+        }
+
+        private void PopDashboardFocus()
+        {
+            if (_focusedModalControl != null)
+            {
+                ApplyFocusGlow(_focusedModalControl, false);
+                _focusedModalControl = null;
+            }
+
+            if (_focusReturnStack.Count > 0)
+            {
+                var st = _focusReturnStack.Pop();
+                _dashZone = st.Zone;
+                _topBarIndex = st.TopIdx;
+                _selectedSlotIndex = st.SlotIdx;
+                _toolbarIndex = st.ToolIdx;
+                _selectedGameIndex = st.GameIdx;
+                _focusInSlots = _dashZone == DashboardZone.Slots;
+            }
+            RenderSlots();
+            RenderLibraryCards();
+            RefreshDashboardZoneHighlights();
+        }
+
         public void HandleGamepadDirection(GamepadDirection dir)
         {
             if (_isCustomAlertOpen)
@@ -2333,22 +2768,44 @@ namespace RestPlay.UI
                 return;
             }
 
-            if (_isSettingsOpen || _isAboutOpen || _isGameDetailsOpen || _isSlotConfirmOpen)
-                return;
-
-            if (_isHistoryOpen)
+            if (_isSettingsOpen || _isAboutOpen || _isGameDetailsOpen || _isSlotConfirmOpen || _isHistoryOpen)
             {
-                if (_historySessions.Count == 0)
-                    return;
-                if (dir == GamepadDirection.Up)
-                    _selectedHistoryIndex = Math.Max(0, _selectedHistoryIndex - 1);
-                else if (dir == GamepadDirection.Down)
-                    _selectedHistoryIndex = Math.Min(_historySessions.Count - 1, _selectedHistoryIndex + 1);
-                RenderHistoryList();
+                MoveModalFocus(dir);
                 return;
             }
 
-            if (_focusInSlots)
+            if (_dashZone == DashboardZone.TopBar)
+            {
+                var top = GetTopBarFocusableButtons();
+                if (dir == GamepadDirection.Left)
+                    _topBarIndex = Math.Max(0, _topBarIndex - 1);
+                else if (dir == GamepadDirection.Right)
+                    _topBarIndex = Math.Min(Math.Max(0, top.Count - 1), _topBarIndex + 1);
+                else if (dir == GamepadDirection.Down)
+                    _dashZone = DashboardZone.Slots;
+                RefreshDashboardZoneHighlights();
+                RenderSlots();
+                return;
+            }
+
+            if (_dashZone == DashboardZone.LibraryToolbar)
+            {
+                var tool = GetLibraryToolbarFocusableElements();
+                if (dir == GamepadDirection.Left)
+                    _toolbarIndex = Math.Max(0, _toolbarIndex - 1);
+                else if (dir == GamepadDirection.Right)
+                    _toolbarIndex = Math.Min(Math.Max(0, tool.Count - 1), _toolbarIndex + 1);
+                else if (dir == GamepadDirection.Up)
+                    _dashZone = DashboardZone.Slots;
+                else if (dir == GamepadDirection.Down && _filteredGames.Count > 0)
+                    _dashZone = DashboardZone.LibraryItems;
+                RefreshDashboardZoneHighlights();
+                RenderSlots();
+                RenderLibraryCards();
+                return;
+            }
+
+            if (_dashZone == DashboardZone.Slots)
             {
                 switch (dir)
                 {
@@ -2360,13 +2817,15 @@ namespace RestPlay.UI
                         _selectedSlotIndex = Math.Min(Math.Max(0, _renderedSlotNumbers.Count - 1), _selectedSlotIndex + 1);
                         RenderSlots();
                         break;
+                    case GamepadDirection.Up:
+                        _dashZone = DashboardZone.TopBar;
+                        RefreshDashboardZoneHighlights();
+                        RenderSlots();
+                        break;
                     case GamepadDirection.Down:
-                        if (_filteredGames.Count > 0)
-                        {
-                            _focusInSlots = false;
-                            RenderSlots();
-                            RenderLibraryCards();
-                        }
+                        _dashZone = DashboardZone.LibraryToolbar;
+                        RefreshDashboardZoneHighlights();
+                        RenderSlots();
                         break;
                 }
             }
@@ -2383,8 +2842,8 @@ namespace RestPlay.UI
                     case GamepadDirection.Up:
                         if (_selectedGameIndex == 0)
                         {
-                            _focusInSlots = true;
-                            RenderSlots();
+                            _dashZone = DashboardZone.LibraryToolbar;
+                            RefreshDashboardZoneHighlights();
                         }
                         else
                         {
@@ -2401,8 +2860,8 @@ namespace RestPlay.UI
             {
                 bool isCompactMode = string.Equals(_settings.LibraryViewMode, "Compact", StringComparison.OrdinalIgnoreCase);
                 double stride = isCompactMode
-                    ? (_isCompactLayout ? 106 : 128)
-                    : (_isCompactLayout ? 154 : 186);
+                    ? (_isCompactLayout ? 102 : 122)
+                    : (_isCompactLayout ? 146 : 176);
                 int cols = Math.Max(1, (int)(LibraryWrapPanel.ActualWidth / stride));
                 switch (dir)
                 {
@@ -2415,8 +2874,8 @@ namespace RestPlay.UI
                     case GamepadDirection.Up:
                         if (_selectedGameIndex < cols)
                         {
-                            _focusInSlots = true;
-                            RenderSlots();
+                            _dashZone = DashboardZone.LibraryToolbar;
+                            RefreshDashboardZoneHighlights();
                         }
                         else
                         {
@@ -2446,27 +2905,43 @@ namespace RestPlay.UI
                 return;
             }
 
-            if (_isSlotConfirmOpen && _pendingConfirmSlot != null)
+            if (_isSettingsOpen || _isAboutOpen || _isGameDetailsOpen || _isSlotConfirmOpen || _isHistoryOpen)
             {
-                int pendingSlotNum = _pendingConfirmSlot.SlotNumber;
-                await ExecuteConfirmedSlotResumeAsync(pendingSlotNum, allowSwapWithActive: false);
+                ActivateModalFocusedControl();
                 return;
             }
 
-            if (_isSettingsOpen || _isHistoryOpen || _isAboutOpen)
-                return;
-
-            if (_isGameDetailsOpen && _selectedDetailGame != null)
+            if (_dashZone == DashboardZone.TopBar)
             {
-                var paused = FindPausedSlotForGame(_selectedDetailGame);
-                if (paused != null)
-                    OpenSlotConfirmModal(paused);
-                else
-                    LaunchGameItem(_selectedDetailGame);
+                var top = GetTopBarFocusableButtons();
+                if (_topBarIndex >= 0 && _topBarIndex < top.Count && top[_topBarIndex] is Button btn)
+                {
+                    btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
                 return;
             }
 
-            if (_focusInSlots)
+            if (_dashZone == DashboardZone.LibraryToolbar)
+            {
+                var tool = GetLibraryToolbarFocusableElements();
+                if (_toolbarIndex >= 0 && _toolbarIndex < tool.Count)
+                {
+                    var el = tool[_toolbarIndex];
+                    if (el == SearchBoxBorder)
+                    {
+                        SearchBox.Focus();
+                        Keyboard.Focus(SearchBox);
+                    }
+                    else if (el is Button btn)
+                    {
+                        btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        RefreshDashboardZoneHighlights();
+                    }
+                }
+                return;
+            }
+
+            if (_dashZone == DashboardZone.Slots)
             {
                 int slotNum = (_selectedSlotIndex >= 0 && _selectedSlotIndex < _renderedSlotNumbers.Count)
                     ? _renderedSlotNumbers[_selectedSlotIndex]
@@ -2815,6 +3290,7 @@ namespace RestPlay.UI
         // ==============================
         public void OpenSettingsModal()
         {
+            PushDashboardFocus();
             _isAboutOpen = false;
             _isGameDetailsOpen = false;
             _isHistoryOpen = false;
@@ -2900,6 +3376,7 @@ namespace RestPlay.UI
             _isSettingsOpen = false;
             SettingsModal.Visibility = Visibility.Collapsed;
             RefreshAll();
+            PopDashboardFocus();
         }
 
         private void RenderProfileButtons()
@@ -3030,6 +3507,7 @@ namespace RestPlay.UI
         // ==============================
         public void OpenAboutModal()
         {
+            PushDashboardFocus();
             _isSettingsOpen = false;
             _isGameDetailsOpen = false;
             _isHistoryOpen = false;
@@ -3041,12 +3519,14 @@ namespace RestPlay.UI
             AboutDataPathText.Text = AppPaths.DataDirectory;
             UpdateAboutModalState();
             AboutModal.Visibility = Visibility.Visible;
+            Dispatcher.BeginInvoke(() => SetModalFocusedControl(StarGitHubButton), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         private void CloseAboutModal()
         {
             _isAboutOpen = false;
             AboutModal.Visibility = Visibility.Collapsed;
+            PopDashboardFocus();
         }
 
         private void UpdateAboutModalState()
@@ -3173,6 +3653,7 @@ namespace RestPlay.UI
         // ==============================
         public void OpenHistoryModal()
         {
+            PushDashboardFocus();
             _isSettingsOpen = false;
             _isAboutOpen = false;
             _isGameDetailsOpen = false;
@@ -3194,6 +3675,7 @@ namespace RestPlay.UI
             _editingSessionId = null;
             SessionHistoryModal.Visibility = Visibility.Collapsed;
             RefreshAll();
+            PopDashboardFocus();
         }
 
         private void PopulateHistoryCombos()
@@ -3670,54 +4152,42 @@ namespace RestPlay.UI
                 return;
             }
 
+            if (Keyboard.FocusedElement is TextBox)
+            {
+                if (e.Key == Key.Escape)
+                {
+                    HandleGamepadB();
+                    e.Handled = true;
+                }
+                return;
+            }
+
             if (e.Key == Key.Escape)
             {
-                HideOverlay();
+                HandleGamepadB();
                 e.Handled = true;
             }
-            else if (_isSettingsOpen || _isAboutOpen)
-            {
-                return;
-            }
-            else if (_isSlotConfirmOpen)
-            {
-                if (e.Key == Key.Enter)
-                {
-                    HandleGamepadA();
-                    e.Handled = true;
-                }
-                return;
-            }
-            else if (_isGameDetailsOpen)
-            {
-                if (e.Key == Key.Enter)
-                {
-                    HandleGamepadA();
-                    e.Handled = true;
-                }
-                return;
-            }
-            else if (e.Key == Key.Left && !SearchBox.IsFocused)
+            else if (e.Key == Key.Left)
             {
                 HandleGamepadDirection(GamepadDirection.Left);
                 e.Handled = true;
             }
-            else if (e.Key == Key.Right && !SearchBox.IsFocused)
+            else if (e.Key == Key.Right)
             {
                 HandleGamepadDirection(GamepadDirection.Right);
                 e.Handled = true;
             }
-            else if (e.Key == Key.Up && !SearchBox.IsFocused)
+            else if (e.Key == Key.Up)
             {
                 HandleGamepadDirection(GamepadDirection.Up);
                 e.Handled = true;
             }
-            else if (e.Key == Key.Down && !SearchBox.IsFocused)
+            else if (e.Key == Key.Down)
             {
                 HandleGamepadDirection(GamepadDirection.Down);
                 e.Handled = true;
             }
-            else if (e.Key == Key.Enter && !SearchBox.IsFocused)
+            else if (e.Key == Key.Enter)
             {
                 HandleGamepadA();
                 e.Handled = true;

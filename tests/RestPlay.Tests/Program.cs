@@ -46,6 +46,7 @@ namespace RestPlay.Tests
             RunTest("Sentry fixes, GameConfidence & multi-window slot", TestSentryFixesConfidenceAndMultiWindow);
             RunTest("Beta 6: Steam SHA-1 covers, HID/trigger combos, plural & device_id", TestBeta6ControllerArtworkPluralAndSentryDeviceTag);
             RunTest("Beta 7: Universal controller protocols (Switch, DS4, DualSense, Xbox BLE)", TestUniversalControllerProtocolsMatrix);
+            RunTest("Beta 8: Strict library confidence & WindowsApps/WhatsApp blocking", TestStrictLibraryConfidenceAndWindowsAppsProtection);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -920,6 +921,59 @@ namespace RestPlay.Tests
                    dsBtDec.Buttons.HasFlag(RestPlay.Interop.NativeMethods.XInputButtons.Guide) &&
                    dsBtDec.LeftTrigger == 250 && dsBtDec.RightTrigger == 120,
                 "DualSense Extended BT 0x31 incorreto");
+        }
+
+        private static void TestStrictLibraryConfidenceAndWindowsAppsProtection()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "RestPlayStrictConfTest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var mgr = new QuickResumeManager(new AppSettings(), tempDir);
+                mgr.UpdateKnownGames(new[]
+                {
+                    new InstalledGame
+                    {
+                        Id = "steam:2161700",
+                        Name = "Persona 3 Reload",
+                        Store = "Steam",
+                        InstallLocation = @"D:\SteamLibrary\steamapps\common\P3R",
+                        ExecutablePath = @"D:\SteamLibrary\steamapps\common\P3R\P3R.exe",
+                        IsUtility = false
+                    },
+                    new InstalledGame
+                    {
+                        Id = "steam:431960",
+                        Name = "Wallpaper Engine",
+                        Store = "Steam",
+                        InstallLocation = @"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine",
+                        ExecutablePath = @"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe",
+                        IsUtility = true,
+                        IsPinned = false
+                    }
+                });
+
+                // 1. WhatsApp.Root em WindowsApps deve ser Blocked
+                string waPath = @"C:\Program Files\WindowsApps\5319275A.WhatsAppDesktop_2.2649.103.0_x64__cv1g1gvanyjgm\WhatsApp.Root.exe";
+                Assert(mgr.IsBlockedDesktopProcess("WhatsApp.Root", waPath), "WhatsApp.Root deve ser Blocked");
+                Assert(mgr.ClassifyWindowConfidence(new TrackedWindowInfo { ProcessName = "WhatsApp.Root", ExecutablePath = waPath }) == GameConfidence.Blocked,
+                    "WhatsApp.Root deve ter confiança Blocked");
+
+                // 2. App desconhecido em WindowsApps NÃO pode ser Confirmed (nunca rotular como Xbox!)
+                string unknownStorePath = @"C:\Program Files\WindowsApps\Publisher.SomeTool_1.0_x64\SomeCustomStoreTool.exe";
+                Assert(mgr.ClassifyWindowConfidence(new TrackedWindowInfo { ProcessName = "SomeCustomStoreTool", ExecutablePath = unknownStorePath }) == GameConfidence.Unconfirmed,
+                    "App desconhecido em WindowsApps deve ser Unconfirmed");
+
+                // 3. Jogo real da biblioteca -> Confirmed; Utilitário não fixado -> Unconfirmed
+                Assert(mgr.ClassifyWindowConfidence(new TrackedWindowInfo { ProcessName = "P3R", ExecutablePath = @"D:\SteamLibrary\steamapps\common\P3R\P3R.exe" }) == GameConfidence.Confirmed,
+                    "P3R na biblioteca deve ser Confirmed");
+                Assert(mgr.ClassifyWindowConfidence(new TrackedWindowInfo { ProcessName = "wallpaper64", ExecutablePath = @"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe" }) == GameConfidence.Unconfirmed,
+                    "Utilitário Steam não fixado deve ser Unconfirmed");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
         }
     }
 }

@@ -4,6 +4,18 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.9.0-beta.8] - 2026-12-29
+
+### Adicionado
+
+- **Navegação 100% por controle e setas do teclado em toda a interface**:
+  - **Dashboard em 4 faixas (`DashboardZone`)**: `Topo` (`Perfil`, `Pausar`, `Histórico`, `Opções`, `Sobre`, `Hibernar`, `Fechar`) ↕ `Slots` ↕ `Barra da Biblioteca` (abas de lojas, `Buscar jogo...`, `Vista`, `Ordenar`, `Atualizar`) ↕ `Jogos`.
+  - **Navegador espacial 2D em todos os 6 modais** (`Opções`, `Detalhes do Jogo`, `Histórico`, `Sobre`, `Confirmar Retomada`, `Alertas`): foco visual ciano com brilho (`DropShadowEffect`), auto-scroll suave (`BringIntoView`), ajuda contextual automática (`HelpPopover`) nas preferências focadas, suporte completo a `CheckBox`/`ComboBox`/`TextBox` e pilha de retorno de foco ao apertar `B`/`Esc`.
+
+### Corrigido
+
+- **Bloqueio de `WhatsApp.Root` e apps da Microsoft Store (`WindowsApps`)**: remove `\\windowsapps\\` de `InferStoreName` (evitando que apps como WhatsApp fossem rotulados como `"Xbox"`!), expande exclusões de desktop (`WhatsApp.Root`, `ChatGPT`, `Claude`, `Copilot`, `GameBar`, `PhoneExperienceHost`, etc.) e exige correspondência estrita com a biblioteca de jogos não-utilitários ou emuladores conhecidos para classificar como `GameConfidence.Confirmed`. Qualquer janela fora da biblioteca é marcada como `Unconfirmed` (aviso âmbar no cabeçalho e confirmação obrigatória antes de pausar).
+
 ## [0.9.0-beta.7] - 2026-12-29
 
 ### Corrigido
