@@ -4,6 +4,16 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.9.0-beta.10] - 2026-12-29
+
+### Adicionado
+
+- **Teclado virtual estilo console para controle e toque/Moonlight (`VirtualKeyboardModel`)**:
+  - Abre automaticamente ao acionar qualquer campo digitável (`Buscar jogo`, `Nota`, `Minutos`, `SteamGridDB API Key`, `Sentry DSN`, edição de sessões) via **controle** ou **toque** (incluindo o *Touch Mode* do Moonlight).
+  - Permanece **100% oculto** ao usar **mouse físico** ou **teclado físico** (e fecha automaticamente se o usuário começar a digitar no teclado real).
+  - Suporta layout completo (`ABC`, `Shift`, `?!#` com acentos PT-BR, `Colar`, `Espaço`, `Limpar`, `Cancelar`, `Concluir`) e layout **numérico compacto** para campos de minutos.
+  - Navegação 2D por D-Pad/analógico + atalhos rápidos no controle (`A` digitar, `X` backspace, `Y` espaço, `LB/RB` maiúsculas, `Start/+` concluir, `B` fechar).
+
 ## [0.9.0-beta.9] - 2026-12-29
 
 ### Corrigido

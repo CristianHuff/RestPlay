@@ -124,6 +124,7 @@ namespace RestPlay
             _gamepad.ActionB += () => _overlay.HandleGamepadB();
             _gamepad.ActionX += () => _overlay.HandleGamepadX();
             _gamepad.ActionY += () => _overlay.HandleGamepadY();
+            _gamepad.ActionStart += () => _overlay.HandleGamepadStart();
             _gamepad.PrevTab += () => _overlay.HandleGamepadTab(-1);
             _gamepad.NextTab += () => _overlay.HandleGamepadTab(1);
             _gamepad.ControllerStatusChanged += label => Dispatcher.BeginInvoke(() => _overlay.SetControllerStatus(label));

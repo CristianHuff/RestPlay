@@ -6,7 +6,7 @@
 [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-22c55e)](LICENSE)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-ffdd00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/cristianhuff)
 
-> **Public Beta (`v0.9.0-beta.9`)** • **[🇧🇷 Leia em Português (BR)](docs/README.pt-BR.md)**
+> **Public Beta (`v0.9.0-beta.10`)** • **[🇧🇷 Leia em Português (BR)](docs/README.pt-BR.md)**
 
 **RestPlay** is a free, open-source (**GNU GPLv3**) **Quick Resume & Rest Mode utility for Windows PC gaming**, inspired by **PS5 Rest Mode**, **Nintendo Switch Sleep Mode**, **Xbox Quick Resume**, and **Nyrna**.
 

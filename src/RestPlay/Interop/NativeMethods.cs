@@ -174,6 +174,15 @@ namespace RestPlay.Interop
         [DllImport("kernel32.dll")]
         public static extern uint GetCurrentThreadId();
 
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetMessageExtraInfo();
+
+        public static bool IsCurrentMessageFromTouchOrPen()
+        {
+            ulong extra = unchecked((ulong)GetMessageExtraInfo().ToInt64());
+            return (extra & 0xFFFFFF00UL) == 0xFF515700UL;
+        }
+
         [DllImport("kernel32.dll")]
         public static extern IntPtr GetCurrentProcess();
 

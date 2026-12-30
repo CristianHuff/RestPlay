@@ -48,6 +48,7 @@ namespace RestPlay.Tests
             RunTest("Beta 7: Universal controller protocols (Switch, DS4, DualSense, Xbox BLE)", TestUniversalControllerProtocolsMatrix);
             RunTest("Beta 8: Strict library confidence & WindowsApps/WhatsApp blocking", TestStrictLibraryConfidenceAndWindowsAppsProtection);
             RunTest("Beta 9: UpdateService streaming download, progress & .part cleanup", () => TestUpdateStreamingDownloadAndProgress().GetAwaiter().GetResult());
+            RunTest("Beta 10: VirtualKeyboardModel & input modality rules", TestVirtualKeyboardModelAndModalityRules);
             RunTest("QuickResumeManager end-to-end suspend/trim/persist/resume", () => TestSuspendResumeCycle().GetAwaiter().GetResult());
 
             Console.WriteLine();
@@ -1082,6 +1083,44 @@ namespace RestPlay.Tests
             {
                 try { Directory.Delete(tempDir, recursive: true); } catch { }
             }
+        }
+
+        private static void TestVirtualKeyboardModelAndModalityRules()
+        {
+            // 1. Regras de abertura automática (Mouse físico vs Toque vs Moonlight Touch Mode)
+            Assert(!VirtualKeyboardModel.ShouldAutoOpenOnPointerTap(false, false, true, 50),
+                "Mouse físico com trilha contínua não deve abrir teclado virtual.");
+            Assert(VirtualKeyboardModel.ShouldAutoOpenOnPointerTap(true, false, false, 10),
+                "Toque genuíno deve sempre abrir teclado virtual.");
+            Assert(VirtualKeyboardModel.ShouldAutoOpenOnPointerTap(false, true, true, 600),
+                "Salto direto no Moonlight Touch Mode com controle/perfil console deve abrir teclado virtual.");
+            Assert(!VirtualKeyboardModel.ShouldAutoOpenOnPointerTap(false, true, false, 600),
+                "Perfil Keyboard puro sem toque não deve abrir teclado virtual.");
+
+            // 2. Layouts de texto, Shift, Símbolos/Acentos PT-BR e Numérico
+            var lower = VirtualKeyboardModel.BuildRows(false, false, false, isPortuguese: true);
+            Assert(lower.Count == 5, "Layout de texto deve ter 5 linhas.");
+            Assert(lower[1].Any(k => k.Value == "q"), "Linha 1 normal deve conter 'q'.");
+
+            var upper = VirtualKeyboardModel.BuildRows(false, true, false, isPortuguese: true);
+            Assert(upper[1].Any(k => k.Value == "Q"), "Linha 1 Shift deve conter 'Q'.");
+
+            var sym = VirtualKeyboardModel.BuildRows(false, false, true, isPortuguese: true);
+            Assert(sym[0].Any(k => k.Value == "ç") && sym[0].Any(k => k.Value == "ã"),
+                "Modo ?!# deve incluir acentos PT-BR ('ç', 'ã').");
+
+            var num = VirtualKeyboardModel.BuildRows(true, false, false, isPortuguese: true);
+            Assert(num.Count == 5 && num[0].Count == 3, "Layout numérico compacto deve ter grade 3x3 no topo.");
+
+            // 3. Operações de texto puras
+            var (t1, c1) = VirtualKeyboardModel.ApplyChar("zelda", 5, "!");
+            Assert(t1 == "zelda!" && c1 == 6, "ApplyChar no final incorreto.");
+            var (t2, c2) = VirtualKeyboardModel.ApplyChar(t1, 0, "The ");
+            Assert(t2 == "The zelda!" && c2 == 4, "ApplyChar no início incorreto.");
+            var (t3, c3) = VirtualKeyboardModel.ApplyBackspace(t2, c2);
+            Assert(t3 == "Thezelda!" && c3 == 3, "ApplyBackspace no meio incorreto.");
+            Assert(VirtualKeyboardModel.MoveCaret(t3, c3, -10) == 0, "MoveCaret inferior falhou.");
+            Assert(VirtualKeyboardModel.MoveCaret(t3, c3, 99) == t3.Length, "MoveCaret superior falhou.");
         }
     }
 }

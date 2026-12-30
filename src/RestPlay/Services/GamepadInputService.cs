@@ -72,6 +72,7 @@ namespace RestPlay.Services
         public event Action? ActionB;
         public event Action? ActionX;
         public event Action? ActionY;
+        public event Action? ActionStart;
         public event Action? PrevTab;
         public event Action? NextTab;
         public event Action<string>? ControllerStatusChanged;
@@ -361,6 +362,7 @@ namespace RestPlay.Services
 
             if ((pressedEdge & (ushort)NativeMethods.XInputButtons.X) != 0) ActionX?.Invoke();
             if ((pressedEdge & (ushort)NativeMethods.XInputButtons.Y) != 0) ActionY?.Invoke();
+            if ((pressedEdge & (ushort)NativeMethods.XInputButtons.Start) != 0) ActionStart?.Invoke();
             if ((pressedEdge & (ushort)NativeMethods.XInputButtons.LeftShoulder) != 0) PrevTab?.Invoke();
             if ((pressedEdge & (ushort)NativeMethods.XInputButtons.RightShoulder) != 0) NextTab?.Invoke();
 

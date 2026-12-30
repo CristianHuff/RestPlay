@@ -83,6 +83,22 @@ namespace RestPlay.UI
         private System.Threading.Tasks.TaskCompletionSource<CustomAlertResult>? _customAlertTcs;
         private int _customAlertFocusedIndex = 2;
 
+        // Estado do Teclado Virtual (Controle / Toque / Moonlight)
+        private bool _isVirtualKeyboardOpen;
+        private TextBox? _vkTargetTextBox;
+        private string _vkOriginalText = string.Empty;
+        private int _vkCaretIndex;
+        private bool _vkIsNumeric;
+        private bool _vkIsShift;
+        private bool _vkIsSymbols;
+        private int _vkRow;
+        private int _vkCol;
+        private readonly List<List<(VirtualKeyDef Def, Button Btn)>> _vkButtonGrid = new List<List<(VirtualKeyDef, Button)>>();
+        private InputModality _lastInputModality = InputModality.MouseOrKeyboard;
+        private Point? _lastMouseMovePos;
+        private long _lastContinuousMouseTrackTick;
+        private bool _isExecutingGamepadAction;
+
         public bool AllowRealClose { get; set; }
         public bool IsPermanentlyClosed { get; private set; }
 
@@ -175,6 +191,12 @@ namespace RestPlay.UI
                 }
             };
             SettingsScrollViewer.ScrollChanged += (_, __) => HideHelpPopover();
+
+            PreviewMouseMove += OnWindowPreviewMouseMoveForModality;
+            PreviewTouchDown += (_, __) => _lastInputModality = InputModality.Touch;
+            PreviewStylusDown += (_, __) => _lastInputModality = InputModality.Touch;
+            PreviewKeyDown += OnWindowPreviewKeyDownForVirtualKeyboard;
+            AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler(OnWindowPreviewMouseDownForTextBox), handledEventsToo: true);
 
             _manager.SlotsChanged += () => Dispatcher.BeginInvoke(() => RefreshAll());
             _playtime.PlaytimeChanged += () => Dispatcher.BeginInvoke(() =>
@@ -487,6 +509,10 @@ namespace RestPlay.UI
             GameDetailsModal.Margin = modalNegMargin;
             AboutModal.Margin = modalNegMargin;
             SlotConfirmModal.Margin = modalNegMargin;
+            VirtualKeyboardModal.Margin = modalNegMargin;
+            VirtualKeyboardCardBorder.Width = _vkIsNumeric
+                ? (_isCompactLayout ? 340 : 380)
+                : Math.Min(_effectiveWidth - (_isCompactLayout ? 24 : 64), 960);
 
             double maxModalHeight = Math.Max(480, _effectiveHeight - (_isCompactLayout ? 28 : 64));
             SettingsCardBorder.MaxHeight = maxModalHeight;
@@ -625,6 +651,12 @@ namespace RestPlay.UI
             if ((Environment.TickCount64 - _overlayOpenedTick) < 200)
                 return;
 
+            if (_isVirtualKeyboardOpen)
+            {
+                CloseVirtualKeyboard(restoreOriginal: false);
+                return;
+            }
+
             if (_isCustomAlertOpen)
             {
                 ResolveCustomAlert(CustomAlertResult.Cancel);
@@ -661,6 +693,7 @@ namespace RestPlay.UI
 
         public void ForceCloseOverlay()
         {
+            CloseVirtualKeyboard(restoreOriginal: false);
             HideHelpPopover();
             _isSettingsOpen = false;
             _isHistoryOpen = false;
@@ -2348,6 +2381,13 @@ namespace RestPlay.UI
         // ==============================
         public void HandleGamepadB()
         {
+            _lastInputModality = InputModality.Gamepad;
+            if (_isVirtualKeyboardOpen)
+            {
+                CloseVirtualKeyboard(restoreOriginal: false);
+                return;
+            }
+
             if (_focusedModalControl is ComboBox openCombo && openCombo.IsDropDownOpen)
             {
                 openCombo.IsDropDownOpen = false;
@@ -2362,6 +2402,15 @@ namespace RestPlay.UI
             }
 
             HideOverlay();
+        }
+
+        public void HandleGamepadStart()
+        {
+            _lastInputModality = InputModality.Gamepad;
+            if (_isVirtualKeyboardOpen)
+            {
+                CloseVirtualKeyboard(restoreOriginal: false);
+            }
         }
 
         private List<FrameworkElement> GetTopBarFocusableButtons()
@@ -2684,9 +2733,16 @@ namespace RestPlay.UI
 
             if (_focusedModalControl is TextBox tb)
             {
-                tb.Focus();
-                Keyboard.Focus(tb);
-                tb.CaretIndex = tb.Text.Length;
+                if (_isExecutingGamepadAction || _lastInputModality is InputModality.Gamepad or InputModality.Touch)
+                {
+                    OpenVirtualKeyboard(tb, ResolveFieldLabelForTextBox(tb));
+                }
+                else
+                {
+                    tb.Focus();
+                    Keyboard.Focus(tb);
+                    tb.CaretIndex = tb.Text.Length;
+                }
                 return;
             }
 
@@ -2747,6 +2803,13 @@ namespace RestPlay.UI
 
         public void HandleGamepadDirection(GamepadDirection dir)
         {
+            _lastInputModality = InputModality.Gamepad;
+            if (_isVirtualKeyboardOpen)
+            {
+                MoveVirtualKeyboardFocus(dir);
+                return;
+            }
+
             if (_isCustomAlertOpen)
             {
                 bool hasSecondary = CustomAlertSecondaryButton.Visibility == Visibility.Visible;
@@ -2893,7 +2956,17 @@ namespace RestPlay.UI
 
         public async void HandleGamepadA()
         {
-            if (_isCustomAlertOpen)
+            _lastInputModality = InputModality.Gamepad;
+            _isExecutingGamepadAction = true;
+            try
+            {
+                if (_isVirtualKeyboardOpen)
+                {
+                    ActivateVirtualKeyboardFocusedKey();
+                    return;
+                }
+
+                if (_isCustomAlertOpen)
             {
                 var res = _customAlertFocusedIndex switch
                 {
@@ -2929,8 +3002,7 @@ namespace RestPlay.UI
                     var el = tool[_toolbarIndex];
                     if (el == SearchBoxBorder)
                     {
-                        SearchBox.Focus();
-                        Keyboard.Focus(SearchBox);
+                        OpenVirtualKeyboard(SearchBox, Loc.Pick("Buscar jogo", "Search game"));
                     }
                     else if (el is Button btn)
                     {
@@ -2956,10 +3028,22 @@ namespace RestPlay.UI
             {
                 OpenGameDetailsModal(_filteredGames[_selectedGameIndex]);
             }
+            }
+            finally
+            {
+                _isExecutingGamepadAction = false;
+            }
         }
 
         public async void HandleGamepadX()
         {
+            _lastInputModality = InputModality.Gamepad;
+            if (_isVirtualKeyboardOpen)
+            {
+                ExecuteVirtualKey(new VirtualKeyDef { Kind = VirtualKeyKind.Backspace });
+                return;
+            }
+
             if (_isCustomAlertOpen)
                 return;
 
@@ -2985,6 +3069,14 @@ namespace RestPlay.UI
 
         public void HandleGamepadY()
         {
+            _lastInputModality = InputModality.Gamepad;
+            if (_isVirtualKeyboardOpen)
+            {
+                if (!_vkIsNumeric)
+                    ExecuteVirtualKey(new VirtualKeyDef { Kind = VirtualKeyKind.Space });
+                return;
+            }
+
             if (_isSettingsOpen || _isAboutOpen || _isGameDetailsOpen || _isSlotConfirmOpen)
                 return;
 
@@ -3009,6 +3101,14 @@ namespace RestPlay.UI
 
         public void HandleGamepadTab(int delta)
         {
+            _lastInputModality = InputModality.Gamepad;
+            if (_isVirtualKeyboardOpen)
+            {
+                if (!_vkIsNumeric)
+                    ExecuteVirtualKey(new VirtualKeyDef { Kind = VirtualKeyKind.Shift });
+                return;
+            }
+
             if (_isSettingsOpen || _isHistoryOpen || _isAboutOpen || _isGameDetailsOpen || _isSlotConfirmOpen || _storeTabs.Count == 0)
                 return;
 
@@ -4189,8 +4289,392 @@ namespace RestPlay.UI
             }
             else if (e.Key == Key.Enter)
             {
-                HandleGamepadA();
+                _lastInputModality = InputModality.MouseOrKeyboard;
+                _isExecutingGamepadAction = false;
+                if (_isVirtualKeyboardOpen)
+                {
+                    ActivateVirtualKeyboardFocusedKey();
+                }
+                else
+                {
+                    HandleGamepadA();
+                }
                 e.Handled = true;
+            }
+        }
+
+        // ==============================
+        // Teclado Virtual Estilo Console (Controle / Toque / Moonlight)
+        // ==============================
+        private void OnWindowPreviewMouseMoveForModality(object sender, MouseEventArgs e)
+        {
+            Point pos = e.GetPosition(this);
+            if (_lastMouseMovePos.HasValue)
+            {
+                double dx = pos.X - _lastMouseMovePos.Value.X;
+                double dy = pos.Y - _lastMouseMovePos.Value.Y;
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                if (dist > 0.5 && dist < 45.0)
+                {
+                    _lastContinuousMouseTrackTick = Environment.TickCount64;
+                    if (!_isVirtualKeyboardOpen)
+                        _lastInputModality = InputModality.MouseOrKeyboard;
+                }
+            }
+            _lastMouseMovePos = pos;
+        }
+
+        private void OnWindowPreviewKeyDownForVirtualKeyboard(object sender, KeyEventArgs e)
+        {
+            if (GamepadInputService.HasRecentPhysicalInput(450))
+                return;
+
+            _lastInputModality = InputModality.MouseOrKeyboard;
+
+            if (_isVirtualKeyboardOpen)
+            {
+                if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Enter or Key.Escape)
+                    return;
+
+                var target = _vkTargetTextBox;
+                CloseVirtualKeyboard(restoreOriginal: false);
+                if (target != null)
+                {
+                    target.Focus();
+                    Keyboard.Focus(target);
+                    target.CaretIndex = Math.Clamp(_vkCaretIndex, 0, target.Text.Length);
+                }
+            }
+        }
+
+        private void OnWindowPreviewMouseDownForTextBox(object sender, MouseButtonEventArgs e)
+        {
+            if (IsDescendantOf(e.OriginalSource as DependencyObject, VirtualKeyboardCardBorder))
+                return;
+
+            var tb = FindAncestorTextBox(e.OriginalSource as DependencyObject);
+            if (tb == null || tb == VirtualKeyboardPreviewBox || tb.IsReadOnly)
+                return;
+
+            bool isGenuineTouch = e.StylusDevice != null || NativeMethods.IsCurrentMessageFromTouchOrPen();
+            long msSinceTrail = _lastContinuousMouseTrackTick == 0
+                ? long.MaxValue
+                : Math.Max(0, Environment.TickCount64 - _lastContinuousMouseTrackTick);
+
+            Point pos = e.GetPosition(this);
+            bool jumpedWithoutTrail = true;
+            if (_lastMouseMovePos.HasValue)
+            {
+                double dx = pos.X - _lastMouseMovePos.Value.X;
+                double dy = pos.Y - _lastMouseMovePos.Value.Y;
+                jumpedWithoutTrail = Math.Sqrt(dx * dx + dy * dy) > 45.0 || msSinceTrail > 350;
+            }
+
+            bool hasConsoleOrPad =
+                _currentPrompts.Kind != ControlProfileKind.Keyboard ||
+                !string.Equals(_activeControllerLabel, "Sem controle", StringComparison.OrdinalIgnoreCase);
+
+            bool shouldOpen = VirtualKeyboardModel.ShouldAutoOpenOnPointerTap(
+                isGenuineTouch,
+                jumpedWithoutTrail,
+                hasConsoleOrPad,
+                msSinceTrail);
+
+            if (shouldOpen)
+            {
+                _lastInputModality = InputModality.Touch;
+                Dispatcher.BeginInvoke(() => OpenVirtualKeyboard(tb, ResolveFieldLabelForTextBox(tb)));
+            }
+            else if (_isVirtualKeyboardOpen)
+            {
+                CloseVirtualKeyboard(restoreOriginal: false);
+            }
+        }
+
+        private static TextBox? FindAncestorTextBox(DependencyObject? source)
+        {
+            DependencyObject? cur = source;
+            while (cur != null)
+            {
+                if (cur is TextBox tb)
+                    return tb;
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+            return null;
+        }
+
+        private static bool IsDescendantOf(DependencyObject? source, DependencyObject ancestor)
+        {
+            DependencyObject? cur = source;
+            while (cur != null)
+            {
+                if (ReferenceEquals(cur, ancestor))
+                    return true;
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+            return false;
+        }
+
+        private string ResolveFieldLabelForTextBox(TextBox tb)
+        {
+            if (tb == SearchBox) return Loc.Pick("BUSCAR JOGO", "SEARCH GAME");
+            if (tb == SteamGridDbKeyBox) return "STEAMGRIDDB API KEY";
+            if (tb == SentryDsnBox) return "SENTRY DSN";
+            if (tb == DiagnosticNoteBox) return Loc.Pick("NOTA DO DIAGNÓSTICO", "DIAGNOSTIC NOTE");
+            if (tb == DetailManualMinutesBox || tb == ManualMinutesBox) return Loc.Pick("MINUTOS", "MINUTES");
+            if (tb == DetailManualNoteBox || tb == ManualNoteBox) return Loc.Pick("NOTA DA SESSÃO", "SESSION NOTE");
+            return tb.Width <= 90 ? Loc.Pick("MINUTOS", "MINUTES") : Loc.Pick("CAMPO DE TEXTO", "TEXT FIELD");
+        }
+
+        private void OpenVirtualKeyboard(TextBox target, string label)
+        {
+            _vkTargetTextBox = target;
+            _vkOriginalText = target.Text ?? string.Empty;
+            _vkCaretIndex = _vkOriginalText.Length;
+            _vkIsNumeric = target == DetailManualMinutesBox || target == ManualMinutesBox || (target.Width > 0 && target.Width <= 90);
+            _vkIsShift = false;
+            _vkIsSymbols = false;
+            _vkRow = _vkIsNumeric ? 0 : 1;
+            _vkCol = 0;
+
+            VirtualKeyboardFieldLabel.Text = label.ToUpperInvariant();
+            VirtualKeyboardHintsText.Text = _vkIsNumeric
+                ? $"{_currentPrompts.Confirm} OK • {_currentPrompts.Pause} ⌫ • [+] {Loc.Pick("Concluir", "Done")} • {_currentPrompts.Cancel} {Loc.Pick("Fechar", "Close")}"
+                : $"{_currentPrompts.Confirm} {Loc.Pick("Digitar", "Type")} • {_currentPrompts.Pause} ⌫ • {_currentPrompts.Kill} ␣ • {_currentPrompts.Shoulders} ⇧ • {_currentPrompts.Cancel} {Loc.Pick("Fechar", "Close")}";
+
+            VirtualKeyboardPreviewBox.Text = _vkOriginalText;
+            VirtualKeyboardCardBorder.Width = _vkIsNumeric
+                ? (_isCompactLayout ? 340 : 380)
+                : Math.Min(Math.Max(520, _effectiveWidth - (_isCompactLayout ? 24 : 64)), 960);
+
+            _isVirtualKeyboardOpen = true;
+            VirtualKeyboardModal.Visibility = Visibility.Visible;
+            RenderVirtualKeyboardKeys();
+        }
+
+        private void CloseVirtualKeyboard(bool restoreOriginal)
+        {
+            if (!_isVirtualKeyboardOpen)
+                return;
+
+            if (restoreOriginal && _vkTargetTextBox != null)
+            {
+                _vkTargetTextBox.Text = _vkOriginalText;
+            }
+
+            _isVirtualKeyboardOpen = false;
+            VirtualKeyboardModal.Visibility = Visibility.Collapsed;
+            _vkTargetTextBox = null;
+            _vkButtonGrid.Clear();
+            Keyboard.ClearFocus();
+            Focus();
+        }
+
+        private void OnVirtualKeyboardBackdropClick(object sender, MouseButtonEventArgs e)
+        {
+            CloseVirtualKeyboard(restoreOriginal: false);
+        }
+
+        private void RenderVirtualKeyboardKeys()
+        {
+            VirtualKeyboardRowsPanel.Children.Clear();
+            _vkButtonGrid.Clear();
+
+            bool isPt = Loc.Pick("pt", "en") == "pt";
+            var rows = VirtualKeyboardModel.BuildRows(_vkIsNumeric, _vkIsShift, _vkIsSymbols, isPt);
+
+            double keyHeight = _isCompactLayout ? 40 : 48;
+            double fontSize = _isCompactLayout ? 14 : 16;
+
+            for (int r = 0; r < rows.Count; r++)
+            {
+                var rowDef = rows[r];
+                var rowGrid = new Grid { Margin = new Thickness(0, 0, 0, r == rows.Count - 1 ? 0 : 6) };
+                var rowButtons = new List<(VirtualKeyDef Def, Button Btn)>(rowDef.Count);
+
+                for (int c = 0; c < rowDef.Count; c++)
+                {
+                    var key = rowDef[c];
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(key.Weight, GridUnitType.Star) });
+
+                    var btn = new Button
+                    {
+                        Content = key.Label,
+                        MinHeight = keyHeight,
+                        FontSize = key.Kind == VirtualKeyKind.Char ? fontSize : Math.Max(12, fontSize - 2),
+                        FontWeight = key.Kind == VirtualKeyKind.Char ? FontWeights.SemiBold : FontWeights.Bold,
+                        Margin = new Thickness(c == 0 ? 0 : 3, 0, c == rowDef.Count - 1 ? 0 : 3, 0),
+                        Padding = new Thickness(4, 2, 4, 2),
+                        Style = (Style)FindResource(key.IsAccent || key.IsActiveToggle ? "PrimaryButtonStyle" : "ActionButtonStyle")
+                    };
+
+                    int capR = r;
+                    int capC = c;
+                    var capKey = key;
+                    btn.Click += (_, __) =>
+                    {
+                        _vkRow = capR;
+                        _vkCol = capC;
+                        ExecuteVirtualKey(capKey);
+                    };
+
+                    Grid.SetColumn(btn, c);
+                    rowGrid.Children.Add(btn);
+                    rowButtons.Add((key, btn));
+                }
+
+                VirtualKeyboardRowsPanel.Children.Add(rowGrid);
+                _vkButtonGrid.Add(rowButtons);
+            }
+
+            if (_vkButtonGrid.Count > 0)
+            {
+                _vkRow = Math.Clamp(_vkRow, 0, _vkButtonGrid.Count - 1);
+                _vkCol = Math.Clamp(_vkCol, 0, _vkButtonGrid[_vkRow].Count - 1);
+            }
+            UpdateVirtualKeyboardFocusHighlight();
+        }
+
+        private void UpdateVirtualKeyboardFocusHighlight()
+        {
+            for (int r = 0; r < _vkButtonGrid.Count; r++)
+            {
+                for (int c = 0; c < _vkButtonGrid[r].Count; c++)
+                {
+                    bool focused = (r == _vkRow && c == _vkCol);
+                    var btn = _vkButtonGrid[r][c].Btn;
+                    ApplyFocusGlow(btn, focused);
+                }
+            }
+        }
+
+        private void MoveVirtualKeyboardFocus(GamepadDirection dir)
+        {
+            if (_vkButtonGrid.Count == 0)
+                return;
+
+            _vkRow = Math.Clamp(_vkRow, 0, _vkButtonGrid.Count - 1);
+            _vkCol = Math.Clamp(_vkCol, 0, _vkButtonGrid[_vkRow].Count - 1);
+
+            if (dir == GamepadDirection.Left)
+            {
+                _vkCol = (_vkCol - 1 + _vkButtonGrid[_vkRow].Count) % _vkButtonGrid[_vkRow].Count;
+            }
+            else if (dir == GamepadDirection.Right)
+            {
+                _vkCol = (_vkCol + 1) % _vkButtonGrid[_vkRow].Count;
+            }
+            else
+            {
+                var curBtn = _vkButtonGrid[_vkRow][_vkCol].Btn;
+                double targetCenterX = curBtn.TranslatePoint(new Point(curBtn.ActualWidth / 2.0, 0), VirtualKeyboardRowsPanel).X;
+
+                int nextRow = dir == GamepadDirection.Up
+                    ? (_vkRow - 1 + _vkButtonGrid.Count) % _vkButtonGrid.Count
+                    : (_vkRow + 1) % _vkButtonGrid.Count;
+
+                int bestCol = 0;
+                double bestDist = double.MaxValue;
+                for (int c = 0; c < _vkButtonGrid[nextRow].Count; c++)
+                {
+                    var cand = _vkButtonGrid[nextRow][c].Btn;
+                    double cx = cand.TranslatePoint(new Point(cand.ActualWidth / 2.0, 0), VirtualKeyboardRowsPanel).X;
+                    double d = Math.Abs(cx - targetCenterX);
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        bestCol = c;
+                    }
+                }
+                _vkRow = nextRow;
+                _vkCol = bestCol;
+            }
+
+            UpdateVirtualKeyboardFocusHighlight();
+        }
+
+        private void ActivateVirtualKeyboardFocusedKey()
+        {
+            if (_vkButtonGrid.Count == 0)
+                return;
+            _vkRow = Math.Clamp(_vkRow, 0, _vkButtonGrid.Count - 1);
+            _vkCol = Math.Clamp(_vkCol, 0, _vkButtonGrid[_vkRow].Count - 1);
+            ExecuteVirtualKey(_vkButtonGrid[_vkRow][_vkCol].Def);
+        }
+
+        private void ExecuteVirtualKey(VirtualKeyDef key)
+        {
+            if (_vkTargetTextBox == null)
+            {
+                CloseVirtualKeyboard(restoreOriginal: false);
+                return;
+            }
+
+            switch (key.Kind)
+            {
+                case VirtualKeyKind.Char:
+                    {
+                        var (text, caret) = VirtualKeyboardModel.ApplyChar(_vkTargetTextBox.Text, _vkCaretIndex, key.Value);
+                        _vkTargetTextBox.Text = text;
+                        _vkCaretIndex = caret;
+                        VirtualKeyboardPreviewBox.Text = text;
+                        break;
+                    }
+                case VirtualKeyKind.Space:
+                    {
+                        var (text, caret) = VirtualKeyboardModel.ApplyChar(_vkTargetTextBox.Text, _vkCaretIndex, " ");
+                        _vkTargetTextBox.Text = text;
+                        _vkCaretIndex = caret;
+                        VirtualKeyboardPreviewBox.Text = text;
+                        break;
+                    }
+                case VirtualKeyKind.Backspace:
+                    {
+                        var (text, caret) = VirtualKeyboardModel.ApplyBackspace(_vkTargetTextBox.Text, _vkCaretIndex);
+                        _vkTargetTextBox.Text = text;
+                        _vkCaretIndex = caret;
+                        VirtualKeyboardPreviewBox.Text = text;
+                        break;
+                    }
+                case VirtualKeyKind.Clear:
+                    _vkTargetTextBox.Text = string.Empty;
+                    _vkCaretIndex = 0;
+                    VirtualKeyboardPreviewBox.Text = string.Empty;
+                    break;
+                case VirtualKeyKind.Paste:
+                    try
+                    {
+                        if (Clipboard.ContainsText())
+                        {
+                            string pasted = Clipboard.GetText();
+                            if (!string.IsNullOrEmpty(pasted))
+                            {
+                                var (text, caret) = VirtualKeyboardModel.ApplyChar(_vkTargetTextBox.Text, _vkCaretIndex, pasted);
+                                _vkTargetTextBox.Text = text;
+                                _vkCaretIndex = caret;
+                                VirtualKeyboardPreviewBox.Text = text;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                    break;
+                case VirtualKeyKind.Shift:
+                    _vkIsShift = !_vkIsShift;
+                    RenderVirtualKeyboardKeys();
+                    break;
+                case VirtualKeyKind.Symbols:
+                    _vkIsSymbols = !_vkIsSymbols;
+                    _vkIsShift = false;
+                    RenderVirtualKeyboardKeys();
+                    break;
+                case VirtualKeyKind.Cancel:
+                    CloseVirtualKeyboard(restoreOriginal: true);
+                    break;
+                case VirtualKeyKind.Done:
+                    CloseVirtualKeyboard(restoreOriginal: false);
+                    break;
             }
         }
     }
