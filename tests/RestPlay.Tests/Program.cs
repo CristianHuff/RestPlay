@@ -339,6 +339,9 @@ namespace RestPlay.Tests
 
             // Testa comparação SemVer com pre-release (Beta) e lista JSON de /releases
             Assert(UpdateService.CompareSemVerStrings("v0.9.0-beta.2", "v0.9.0-beta.1") > 0, "beta.2 > beta.1");
+            Assert(UpdateService.CompareSemVerStrings("v0.9.0-beta.10", "v0.9.0-beta.9") > 0, "beta.10 > beta.9");
+            Assert(UpdateService.CompareSemVerStrings("v0.9.0-beta.10", "v0.9.0-beta.11") < 0, "beta.10 < beta.11");
+            Assert(UpdateService.CompareSemVerStrings("v0.9.0-beta.1.alpha", "v0.9.0-beta.1.1") > 0, "alphanumeric pre-release identifier > numeric identifier");
             Assert(UpdateService.CompareSemVerStrings("v0.9.0", "v0.9.0-beta.1") > 0, "0.9.0 estável > 0.9.0-beta.1");
             Assert(UpdateService.CompareSemVerStrings("v1.0.0", "v0.9.0-beta.1") > 0, "1.0.0 > 0.9.0-beta.1");
             Assert(UpdateService.CompareSemVerStrings("v0.9.0-beta.1", "v0.9.0-beta.1") == 0, "beta.1 == beta.1");

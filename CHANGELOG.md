@@ -4,6 +4,12 @@ Todas as mudanças notáveis deste projeto serão documentadas neste arquivo.
 
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Corrigido
+
+- **Detecção de atualizações beta**: compara identificadores numéricos de pré-lançamento como números, permitindo que `beta.10` seja reconhecida como mais recente que `beta.9`.
+
 ## [0.9.0-beta.10] - 2026-12-29
 
 ### Adicionado

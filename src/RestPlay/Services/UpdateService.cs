@@ -498,7 +498,52 @@ if (Test-Path '{sExe}') {{
             if (rightStable)
                 return -1;
 
-            return string.Compare(leftPre, rightPre, StringComparison.OrdinalIgnoreCase);
+            string[] leftIdentifiers = leftPre.Split('.');
+            string[] rightIdentifiers = rightPre.Split('.');
+            int sharedLength = Math.Min(leftIdentifiers.Length, rightIdentifiers.Length);
+            for (int i = 0; i < sharedLength; i++)
+            {
+                string leftIdentifier = leftIdentifiers[i];
+                string rightIdentifier = rightIdentifiers[i];
+                bool leftNumeric = IsNumericPreReleaseIdentifier(leftIdentifier);
+                bool rightNumeric = IsNumericPreReleaseIdentifier(rightIdentifier);
+
+                if (leftNumeric && rightNumeric)
+                {
+                    // Comparing digit counts first avoids integer overflow for long SemVer identifiers.
+                    cmp = leftIdentifier.Length.CompareTo(rightIdentifier.Length);
+                    if (cmp == 0)
+                        cmp = string.Compare(leftIdentifier, rightIdentifier, StringComparison.Ordinal);
+                }
+                else if (leftNumeric != rightNumeric)
+                {
+                    // SemVer gives numeric identifiers lower precedence than non-numeric identifiers.
+                    cmp = leftNumeric ? -1 : 1;
+                }
+                else
+                {
+                    cmp = string.Compare(leftIdentifier, rightIdentifier, StringComparison.OrdinalIgnoreCase);
+                }
+
+                if (cmp != 0)
+                    return cmp;
+            }
+
+            return leftIdentifiers.Length.CompareTo(rightIdentifiers.Length);
+        }
+
+        private static bool IsNumericPreReleaseIdentifier(string identifier)
+        {
+            if (string.IsNullOrEmpty(identifier))
+                return false;
+
+            foreach (char c in identifier)
+            {
+                if (c < '0' || c > '9')
+                    return false;
+            }
+
+            return true;
         }
 
         private static bool TryParseSemVerWithPreRelease(string raw, out Version? version, out string preRelease)
